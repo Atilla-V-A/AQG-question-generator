@@ -1,0 +1,95 @@
+  /* Shared by the review page and the saved-questions page; the same tokens as the local review page. */
+  :root {
+    --bg: #f5f6f8; --surface: #ffffff; --ink: #161b26; --muted: #5d6676; --line: #dfe3ea;
+    --accent: #1f5bd8; --accent-ink: #ffffff; --ok: #157347; --ok-soft: #e7f4ec;
+    --bad: #b8321f; --bad-soft: #fbeae7; --quote: #f0f4fb; --warn: #8a5a00;
+    --radius: 10px; --radius-sm: 7px; --gap: 16px; --wrap: 880px;
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --shadow: 0 1px 2px rgb(22 27 38 / 6%); --shadow-up: 0 6px 18px rgb(22 27 38 / 10%);
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.55 var(--font); background: var(--bg); color: var(--ink); }
+  [hidden] { display: none !important; }
+  .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 var(--gap); }
+
+  header.wrap { padding-top: 36px; padding-bottom: 20px; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -.01em; }
+  .lead { color: var(--muted); margin: 0; max-width: 64ch; }
+  h2 { font-size: 15px; margin: 26px 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+
+  .panel, .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .panel { padding: 20px; margin-bottom: 20px; }
+  label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+  input, select, button, textarea { font: inherit; font-size: 15px; min-height: 40px; padding: 8px 10px;
+                          border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); }
+
+  button { cursor: pointer; font-weight: 600; transition: transform .15s var(--ease), box-shadow .15s var(--ease), background .15s; }
+  button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--shadow-up); }
+  button:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+  button:disabled { opacity: .55; cursor: default; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .approve { color: var(--ok); } .approve:hover { background: var(--ok-soft); }
+  .reject { color: var(--bad); } .reject:hover { background: var(--bad-soft); }
+  .link { background: none; border: 0; padding: 0; min-height: 0; color: var(--accent); font-weight: 500; text-decoration: underline; }
+  .link:hover:not(:disabled) { transform: none; box-shadow: none; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  .help { font-size: 15px; } .help p { margin: 0 0 8px; } .help p:last-child { margin: 0; }
+  .help summary { cursor: pointer; font-weight: 600; }
+
+  /* Progress, tabs and topic stay in view while scrolling through the cards. */
+  .bar { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 12px 0 10px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+  .progress { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; font-size: 14px; color: var(--muted); margin-bottom: 8px; }
+  .progress b { color: var(--ink); font-size: 16px; }
+  .meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin-bottom: 12px; }
+  .meter span { display: block; height: 100%; background: var(--ok); transition: width .3s var(--ease); }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tools select { margin-left: auto; max-width: 100%; }
+  .tools button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+  #saved { color: var(--ok); font-weight: 600; } #saved:empty { display: none; }
+
+  h3 { font-size: 18px; margin: 26px 0 12px; }
+  h3 span { color: var(--muted); font-weight: 500; font-size: 15px; }
+  .card { padding: 20px; margin-bottom: 14px; }
+  .card.done { border-left: 4px solid var(--ok); } .card.no { border-left: 4px solid var(--bad); }
+  .meta { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+  .q { font-size: 17px; font-weight: 600; margin: 8px 0 12px; }
+  ol { margin: 0 0 14px; padding-left: 24px; } li { margin: 3px 0; }
+  li.correct { color: var(--ok); font-weight: 600; } li.correct::after { content: "  ✓ correct"; font-size: 13px; }
+  .answer { margin: 0 0 14px; } .answer b { color: var(--ok); }
+  .label { font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; margin: 0 0 4px; }
+  blockquote { margin: 0 0 8px; padding: 10px 14px; background: var(--quote); border-left: 3px solid var(--accent);
+               border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 15px; }
+  .source { font-size: 14px; color: var(--muted); margin: 0 0 14px; }
+  .note { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
+  .note.good { color: var(--ok); } .note.bad { color: var(--bad); } .note.warn { color: var(--warn); }
+  .comment { display: block; width: 100%; resize: vertical; margin: 0 0 12px; }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
+  .actions label { flex-direction: row; align-items: center; margin-left: auto; }
+  .error { color: var(--bad); font-size: 14px; margin: 10px 0 0; } .error:empty { display: none; }
+  .reasons { font-size: 14px; color: var(--muted); margin: 0 0 14px; }
+  .empty { color: var(--muted); text-align: center; padding: 40px 0; }
+  footer { color: var(--muted); font-size: 13px; padding: 24px var(--gap) 40px; }
+
+  @media (max-width: 680px) {
+    .bar { position: static; }  /* sticky would cover half a phone screen */
+    input, select, button, textarea { min-height: 44px; }
+    .actions label, .tools select { margin-left: 0; }
+    .tools select { width: 100%; }
+  }
+  @media print {  /* the PDF shows only the question cards of the open tab */
+    .panel, .bar, .actions, .comment, .error, header .lead, footer { display: none !important; }
+    body { background: #fff; } .card { box-shadow: none; break-inside: avoid; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    button:hover { transform: none; }
+  }
+
+  /* added for the revision note and the saved-questions page */
+  .nav { margin: 10px 0 0; font-size: 15px; } .nav a { color: var(--accent); font-weight: 600; }
+  .revision { font-size: 14px; background: var(--quote); border-radius: var(--radius-sm); padding: 8px 12px; margin: 0 0 12px; }
+  .revision summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+  .revision p { margin: 6px 0 0; }
+  .was { font-size: 13px; color: var(--muted); font-weight: 400; }

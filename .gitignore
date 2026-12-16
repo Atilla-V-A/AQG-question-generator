@@ -1,0 +1,28 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Secrets
+.env
+
+# Source books are copyrighted: never commit them
+*.pdf
+
+# Raw test logs and the reviewed-questions file quote the book: keep them on this computer only
+reports/raw/
+reports/reviewed/
+
+# The review website's question data quotes the book; Vercel's project link and pulled secrets stay local too
+review_site/lib/questions.js
+review_site/lib/bank.js
+review_site/.vercel/
+review_site/.env*
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store

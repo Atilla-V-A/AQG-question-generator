@@ -1,0 +1,6 @@
+{
+  "name": "aqg-review",
+  "private": true,
+  "type": "module",
+  "description": "Review website for AQG questions. No dependencies: the pages and two API functions use only Node built-ins."
+}

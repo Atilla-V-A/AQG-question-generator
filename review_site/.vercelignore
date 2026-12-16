@@ -1,0 +1,4 @@
+# With this file present, Vercel uploads everything else, including lib/questions.js,
+# which .gitignore keeps out of git because it quotes the book.
+dev.mjs
+.env*

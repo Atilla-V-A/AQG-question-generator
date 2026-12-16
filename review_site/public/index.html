@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Review exam questions generated from a software architecture book, each with the sentences that prove its answer.">
+<title>AQG Question Review</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="wrap">
+  <h1>AQG · Question Review</h1>
+  <p class="lead">Multiple-choice questions written automatically from <i>Software Architecture in Practice</i> (4th ed.).
+    Each question shows the book sentences that prove its answer. Your decisions are saved as soon as you click.</p>
+  <p class="nav"><a href="/bank.html">Saved questions (approved) →</a></p>
+</header>
+
+<main class="wrap">
+  <p class="empty" id="loading" role="status">Loading the questions…</p>
+
+  <section id="review" hidden>
+    <details class="panel help" id="help">
+      <summary>How to review</summary>
+      <p><b>Approve</b> a question if it could go into an exam as it is. <b>Reject</b> it if not, and choose why;
+        a comment saying what is wrong helps the system most, because rejected questions and their reasons are fed
+        back into the generator.</p>
+      <p>Change the <b>level</b> if the difficulty is wrong. <b>⚠ Check</b> lines come from the automatic checks:
+        they are hints for you, not verdicts.</p>
+      <p>You can change a decision at any time. Others reviewing see your decisions when they reload the page.</p>
+    </details>
+
+    <div class="bar">
+      <div class="progress" role="status" aria-live="polite">
+        <span><b id="done"></b></span><span id="split"></span><span id="saved"></span>
+      </div>
+      <div class="meter" aria-hidden="true"><span id="meter"></span></div>
+      <div class="tools">
+        <span id="tabs" class="tools"></span>
+        <select id="topic" aria-label="Topic"></select>
+      </div>
+    </div>
+    <div id="list"></div>
+  </section>
+</main>
+<footer class="wrap">
+  <button class="link" type="button" onclick="window.print()">Print or save this list as PDF</button>
+</footer>
+
+<script>
+const LEVELS = ["very_easy", "easy", "medium", "hard", "very_hard"];
+const levelName = d => d ? d.replace("_", " ") : "no level";  // very_easy -> very easy
+const REASONS = {
+  weak_options: "Wrong options easy to rule out", similar_options: "Options nearly the same",
+  two_correct: "More than one correct answer", not_proven: "Answer wrong or not proven by the evidence",
+  unclear: "Question unclear or misleading", wrong_topic: "Wrong topic or chapter", wrong_level: "Wrong difficulty",
+  duplicate: "Repeats another question", trivial: "Trivial or unimportant fact", other: "Other (write a comment)",
+};
+const reasonName = r => (REASONS[r] ?? r).replace(/ \(.*\)$/, "");
+const TABS = { pending: "To review", approved: "Approved", rejected: "Rejected", all: "All" };
+
+// Only remembers that the help box was seen, in this browser; the page works without that.
+const remembered = {
+  get: key => { try { return localStorage.getItem(key) ?? ""; } catch { return ""; } },
+  set: (key, value) => { try { localStorage.setItem(key, value); } catch {} },
+};
+let questions = [], reviews = {}, tab = "pending", topic = "";
+const drafts = new Map();  // typed but unsaved comment, reason and level per question; kept across redraws
+
+// Builds an element; text goes in as textContent, so book text can never run as code.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c != null && c !== false));
+  return node;
+}
+const $ = id => document.getElementById(id);
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { ...options,
+    headers: { "Content-Type": "application/json" } });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(data.detail ?? response.statusText), { status: response.status });
+  return data;
+}
+
+const statusOf = q => reviews[q.id]?.status ?? "pending";
+const when = iso => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+async function open() {
+  try {
+    ({ questions, reviews } = await api("/api/questions"));
+  } catch (error) {
+    $("loading").textContent = `Could not load the questions: ${error.message}. Please reload the page.`;
+    return;
+  }
+  $("loading").hidden = true; $("review").hidden = false;
+  if (!remembered.get("aqg-help-seen")) { $("help").open = true; remembered.set("aqg-help-seen", "1"); }
+  render();
+}
+
+function render() {
+  const done = questions.filter(q => statusOf(q) !== "pending").length;
+  const approved = questions.filter(q => statusOf(q) === "approved").length;
+  $("done").textContent = `${done} of ${questions.length} reviewed`;
+  $("split").textContent = `${approved} approved · ${done - approved} rejected`;
+  $("meter").style.width = `${questions.length ? 100 * done / questions.length : 0}%`;
+
+  const inTopic = questions.filter(q => !topic || q.topic === topic);
+  const count = s => inTopic.filter(q => s === "all" || statusOf(q) === s).length;
+  $("tabs").replaceChildren(...Object.entries(TABS).map(([s, name]) =>
+    el("button", { type: "button", textContent: `${name} · ${count(s)}`, ariaPressed: String(s === tab),
+                   onclick: () => { tab = s; render(); } })));
+
+  const topics = [...new Set(questions.map(q => q.topic))];
+  const left = t => questions.filter(q => q.topic === t && statusOf(q) === "pending").length;
+  $("topic").replaceChildren(el("option", { value: "", textContent: `All topics (${questions.length})` }),
+    ...topics.map(t => el("option", { value: t, textContent: `${t} · ${left(t)} to review`, selected: t === topic })));
+  $("topic").onchange = event => { topic = event.target.value; render(); };
+
+  const shown = inTopic.filter(q => tab === "all" || statusOf(q) === tab);
+  const parts = [];
+  if (tab === "rejected" && shown.length) {
+    const reasons = {};
+    for (const q of shown) reasons[reviews[q.id].reason] = (reasons[reviews[q.id].reason] ?? 0) + 1;
+    parts.push(el("p", { className: "reasons", textContent: "Why rejected: " +
+      Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${reasonName(r)} ${n}`).join(" · ") }));
+  }
+  for (const t of topics) {
+    const group = shown.filter(q => q.topic === t);
+    if (group.length) parts.push(el("h3", {}, `${t} `, el("span", { textContent: `· ${group.length}` })), ...group.map(card));
+  }
+  if (!shown.length) parts.push(el("p", { className: "empty", textContent:
+    tab === "pending" ? "Nothing left to review here. Thank you!" : `No ${TABS[tab].toLowerCase()} questions here.` }));
+  $("list").replaceChildren(...parts);
+}
+
+function card(q) {
+  const review = reviews[q.id];
+  const draft = drafts.get(q.id) ?? { comment: review?.comment ?? "", reason: review?.reason ?? "",
+                                      level: review?.difficulty ?? q.difficulty };
+  const keep = () => drafts.set(q.id, { comment: comment.value, reason: reason.value, level: level.value });
+
+  const options = q.options && el("ol", { type: "A" },
+    ...q.options.map(o => el("li", { className: o === q.answer ? "correct" : "", textContent: o })));
+  const answer = !q.options && el("p", { className: "answer" }, el("b", { textContent: "Answer: " }), q.answer);
+  const comment = el("textarea", { className: "comment", rows: 2, maxLength: 1000, value: draft.comment, oninput: keep,
+    placeholder: "Comment (optional; needed for “Other”)", ariaLabel: `Comment on question ${q.id}` });
+  const reason = el("select", { ariaLabel: `Why reject question ${q.id}`, onchange: keep },
+    el("option", { value: "", textContent: "Why reject?" }),
+    ...Object.entries(REASONS).map(([value, label]) => el("option", { value, textContent: label, selected: value === draft.reason })));
+  const level = el("select", { ariaLabel: `Difficulty of question ${q.id}`, onchange: keep },
+    ...LEVELS.map(d => el("option", { value: d, textContent: levelName(d), selected: d === draft.level })));
+  const message = el("p", { className: "error", role: "alert" });
+
+  const buttons = [];
+  const save = status => () => {
+    if (status === "rejected" && !reason.value) { message.textContent = "Choose why you reject it."; reason.focus(); return; }
+    if (status === "rejected" && reason.value === "other" && !comment.value.trim()) {
+      message.textContent = "Write a comment for “Other”."; comment.focus(); return; }
+    buttons.forEach(b => { b.disabled = true; });
+    api("/api/review", { method: "POST", body: JSON.stringify({
+      id: q.id, status, comment: comment.value,
+      reason: status === "rejected" ? reason.value : null,
+      difficulty: level.value !== q.difficulty ? level.value : null }) })
+      .then(data => {
+        if (data.review) { reviews[q.id] = data.review; drafts.delete(q.id); } else { delete reviews[q.id]; keep(); }
+        $("saved").textContent = `✓ #${q.id} ${status === "pending" ? "moved back to review" : status}`;
+        render();
+      })
+      .catch(error => {
+        message.textContent = error.message;
+        buttons.forEach(b => { b.disabled = false; });
+      });
+  };
+  const status = statusOf(q);
+  if (status !== "approved") buttons.push(el("button", { type: "button", className: "approve", textContent: "Approve", onclick: save("approved") }));
+  if (status !== "rejected") buttons.push(el("button", { type: "button", className: "reject", textContent: "Reject", onclick: save("rejected") }));
+  else buttons.push(el("button", { type: "button", className: "reject", textContent: "Save changes", onclick: save("rejected") }));
+  if (status !== "pending") buttons.push(el("button", { type: "button", textContent: "Undo decision", onclick: save("pending") }));
+
+  const changedLevel = review?.difficulty ? ` · level changed to ${levelName(review.difficulty)}` : "";
+  const verdict = review && el("p", { className: `note ${review.status === "approved" ? "good" : "bad"}`, textContent:
+    review.status === "approved"
+      ? `✓ Approved · ${when(review.reviewedAt)}${changedLevel}`
+      : `✗ Rejected: ${reasonName(review.reason)} · ${when(review.reviewedAt)}${changedLevel}` });
+  const warning = q.notes && el("p", { className: "note warn", textContent: `⚠ Check: ${q.notes}` });
+  const old = q.revision;  // AQG's rewrite of a question the reviewer rejected
+  const revision = old && el("details", { className: "revision" },
+    el("summary", { textContent: `Revised version of #${old.id}, rejected for: ${old.reason}` }),
+    el("p", { textContent: `Earlier question: ${old.question}` }),
+    old.options && el("p", { textContent: `Earlier options: ${old.options.join(" · ")} (correct: ${old.answer})` }),
+    old.comment && el("p", { textContent: `Your comment: ${old.comment}` }));
+
+  return el("article", { className: `card${status === "approved" ? " done" : status === "rejected" ? " no" : ""}` },
+    el("div", { className: "meta", textContent: `#${q.id} · ${q.type} · ${levelName(q.difficulty)}` }),
+    revision,
+    el("p", { className: "q", textContent: q.question }), options, answer,
+    el("p", { className: "label", textContent: "Evidence from the book" }),
+    el("blockquote", { textContent: `“${q.evidence}”` }),
+    el("p", { className: "source", textContent: q.source }),
+    warning, verdict, comment,
+    el("div", { className: "actions" }, reason, ...buttons, el("label", { className: "meta" }, "Level ", level)),
+    message);
+}
+
+open();
+</script>
+</body>
+</html>

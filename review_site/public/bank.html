@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Approved exam questions generated from a software architecture book, with the sentences that prove each answer.">
+<title>AQG Saved Questions</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="wrap">
+  <h1>AQG · Saved Questions</h1>
+  <p class="lead">The questions approved in review, with the reviewer's corrections applied. Each one shows
+    the sentences that prove its answer.</p>
+  <p class="nav"><a href="/">← Questions to review</a></p>
+</header>
+
+<main class="wrap">
+  <p class="empty" id="loading" role="status">Loading the questions…</p>
+  <section id="bank" hidden>
+    <div class="bar">
+      <div class="progress"><span><b id="total"></b></span><span id="split"></span></div>
+      <div class="tools"><select id="topic" aria-label="Topic"></select></div>
+    </div>
+    <div id="list"></div>
+  </section>
+</main>
+<footer class="wrap">
+  <button class="link" type="button" onclick="window.print()">Print or save this list as PDF</button>
+</footer>
+
+<script>
+const levelName = d => d ? d.replace("_", " ") : "no level";  // very_easy -> very easy
+let questions = [], topic = "";
+
+// Builds an element; text goes in as textContent, so book text can never run as code.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c != null && c !== false));
+  return node;
+}
+const $ = id => document.getElementById(id);
+
+function card(q) {
+  const was = q.original;  // the question as generated, before the reviewer's corrections
+  const options = q.options && el("ol", { type: "A" }, ...q.options.map(o => {
+    const before = was?.options?.[q.options.indexOf(o)];
+    return el("li", { className: o === q.answer ? "correct" : "" }, o,
+      before && before !== o && el("span", { className: "was", textContent: `  (was: ${before})` }));
+  }));
+  const answer = !q.options && el("p", { className: "answer" }, el("b", { textContent: "Answer: " }), q.answer);
+  const corrected = was && el("p", { className: "note good", textContent: "✓ Corrected by the reviewer" +
+    (was.question !== q.question ? ` · question was: “${was.question}”` : "") });
+  return el("article", { className: "card done" },
+    el("div", { className: "meta", textContent: `#${q.id} · ${q.type} · ${levelName(q.difficulty)}` }),
+    el("p", { className: "q", textContent: q.question }), options, answer, corrected,
+    el("p", { className: "label", textContent: "Evidence" }),
+    el("blockquote", { textContent: `“${q.evidence}”` }),
+    el("p", { className: "source", textContent: q.source }),
+    q.comment && el("p", { className: "reasons", textContent: `Reviewer's comment: ${q.comment}` }));
+}
+
+function render() {
+  const topics = [...new Set(questions.map(q => q.topic))];
+  const edited = questions.filter(q => q.original).length;
+  $("total").textContent = `${questions.length} approved questions`;
+  $("split").textContent = `${edited} with the reviewer's corrections · ${topics.length} topics`;
+  $("topic").replaceChildren(el("option", { value: "", textContent: `All topics (${questions.length})` }),
+    ...topics.map(t => el("option", { value: t, selected: t === topic,
+      textContent: `${t} · ${questions.filter(q => q.topic === t).length}` })));
+  $("topic").onchange = event => { topic = event.target.value; render(); };
+  const parts = [];
+  for (const t of topics.filter(t => !topic || t === topic)) {
+    const group = questions.filter(q => q.topic === t);
+    parts.push(el("h3", {}, `${t} `, el("span", { textContent: `· ${group.length}` })), ...group.map(card));
+  }
+  if (!parts.length) parts.push(el("p", { className: "empty", textContent: "No approved questions yet." }));
+  $("list").replaceChildren(...parts);
+}
+
+fetch("/api/bank")
+  .then(response => response.ok ? response.json() : Promise.reject(new Error(response.statusText)))
+  .then(data => { questions = data.questions; $("loading").hidden = true; $("bank").hidden = false; render(); })
+  .catch(error => { $("loading").textContent = `Could not load the questions: ${error.message}. Please reload the page.`; });
+</script>
+</body>
+</html>

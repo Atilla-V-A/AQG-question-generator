@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Generate exam questions from a software architecture book and review them with their evidence.">
+<title>AQG Question Review</title>
+<style>
+  /* One system: every colour, size and radius comes from these tokens. */
+  :root {
+    --bg: #f5f6f8; --surface: #ffffff; --ink: #161b26; --muted: #5d6676; --line: #dfe3ea;
+    --accent: #1f5bd8; --accent-ink: #ffffff; --ok: #157347; --ok-soft: #e7f4ec;
+    --bad: #b8321f; --bad-soft: #fbeae7; --quote: #f0f4fb; --warn: #8a5a00;
+    --radius: 10px; --radius-sm: 7px; --gap: 16px; --wrap: 880px;
+    --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --shadow: 0 1px 2px rgb(22 27 38 / 6%); --shadow-up: 0 6px 18px rgb(22 27 38 / 10%);
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.55 var(--font); background: var(--bg); color: var(--ink); }
+  .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 var(--gap); }
+
+  header.wrap { padding-top: 40px; padding-bottom: 24px; }
+  h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -.01em; }
+  .lead { color: var(--muted); margin: 0; max-width: 60ch; }
+  h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+
+  .panel, .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .panel { padding: 20px; margin-bottom: 28px; }
+  form { display: grid; grid-template-columns: 2fr 1.2fr 1fr 84px auto; gap: 12px; align-items: end; }
+  label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; gap: 6px; }
+  input, select, button, textarea { font: inherit; font-size: 15px; min-height: 40px; padding: 8px 10px;
+                          border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); }
+
+  /* One button style; colour variants only. Buttons lift on hover and press on click. */
+  button { cursor: pointer; font-weight: 600; transition: transform .15s var(--ease), box-shadow .15s var(--ease), background .15s; }
+  button:hover:not(:disabled) { transform: translateY(-1px); box-shadow: var(--shadow-up); }
+  button:active:not(:disabled) { transform: translateY(1px); box-shadow: none; }
+  button:disabled { opacity: .55; cursor: default; }
+  .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .approve { color: var(--ok); } .approve:hover { background: var(--ok-soft); }
+  .reject { color: var(--bad); } .reject:hover { background: var(--bad-soft); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  #job { margin-top: 14px; font-size: 14px; color: var(--muted); min-height: 1.5em; display: flex; gap: 8px; align-items: center; }
+  #job.failed { color: var(--bad); }
+  #job:empty { display: none; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .25; } }
+
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+  .tabs button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+
+  .card { padding: 20px; margin-bottom: 14px; transition: transform .15s var(--ease), box-shadow .15s var(--ease); }
+  .card:hover { transform: translateY(-2px); box-shadow: var(--shadow-up); }
+  .meta { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+  .q { font-size: 17px; font-weight: 600; margin: 8px 0 12px; }
+  ol { margin: 0 0 14px; padding-left: 24px; } li { margin: 3px 0; }
+  li.correct { color: var(--ok); font-weight: 600; } li.correct::after { content: "  ✓"; }
+  .answer { margin: 0 0 14px; } .answer b { color: var(--ok); }
+  blockquote { margin: 0 0 8px; padding: 10px 14px; background: var(--quote); border-left: 3px solid var(--accent);
+               border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: 15px; }
+  .source { font-size: 14px; color: var(--muted); margin: 0 0 16px; }
+  .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--line); }
+  .actions label { flex-direction: row; align-items: center; margin-left: auto; }
+  .empty { color: var(--muted); text-align: center; padding: 40px 0; }
+  .comment { display: block; width: 100%; resize: vertical; margin: 0 0 12px; }
+  .note { font-size: 14px; margin: 0 0 10px; } .note.bad { color: var(--bad); font-weight: 600; }
+  .note.warn { color: var(--warn); font-weight: 600; }
+  .error { color: var(--bad); font-size: 14px; margin: 10px 0 0; } .error:empty { display: none; }
+  .reasons { font-size: 14px; color: var(--muted); margin: 0 0 14px; }
+
+  @media (max-width: 680px) {
+    form { grid-template-columns: 1fr 1fr; }
+    form label:first-child, form button { grid-column: 1 / -1; }
+    input, select, button, textarea { min-height: 44px; }
+    .actions label { margin-left: 0; }
+  }
+  #reviewed-file { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  @media print {  /* the PDF shows only the question cards of the open tab */
+    .panel, .actions, .comment, .error, .tabs, #reviewed-file, header .lead { display: none !important; }
+    body { background: #fff; } .card { box-shadow: none; break-inside: avoid; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    button:hover, .card:hover { transform: none; }
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <h1>AQG · Automatic Question Generation</h1>
+  <p class="lead">Questions written from the book, each with the exact sentences and pages that prove it. A person approves every question before use.</p>
+</header>
+
+<main class="wrap">
+  <section class="panel" aria-labelledby="new-title">
+    <h2 id="new-title">New questions</h2>
+    <form id="generate">
+      <label>Topic <input name="topic" required minlength="3" maxlength="200" placeholder="e.g. availability tactics"></label>
+      <label>Type <select name="type">
+        <option value="mcq">Multiple choice</option><option value="true_false">True / false</option>
+        <option value="open_ended">Open-ended</option><option value="scenario">Scenario</option></select></label>
+      <label>Difficulty <select name="difficulty"><option value="mix">mix</option></select></label>
+      <label>Count <input name="count" type="number" min="1" max="10" value="2"></label>
+      <button class="primary" id="go">Generate questions</button>
+    </form>
+    <div id="job" role="status" aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="review-title">
+    <h2 id="review-title">Review</h2>
+    <p class="reasons" id="reviewed-file">Every approval and rejection is written automatically to
+      <b>reports/reviewed/reviewed_questions.txt</b>.
+      <button class="print" type="button" onclick="window.print()">Print / Save as PDF</button></p>
+    <div class="tabs" id="tabs"></div>
+    <div id="list"></div>
+  </section>
+</main>
+
+<script>
+const LABEL = { mcq: "Multiple choice", true_false: "True / false", open_ended: "Open-ended", scenario: "Scenario" };
+const LEVELS = ["very_easy", "easy", "medium", "hard", "very_hard"];
+const levelName = d => d ? d.replace("_", " ") : "no level";  // very_easy -> very easy
+const REASONS = {
+  weak_options: "Wrong options easy to rule out", similar_options: "Options nearly the same",
+  two_correct: "More than one correct answer", not_proven: "Answer wrong or not proven by the evidence",
+  unclear: "Question unclear or misleading", wrong_topic: "Wrong topic or chapter", wrong_level: "Wrong difficulty",
+  duplicate: "Repeats another question", trivial: "Trivial or unimportant fact", other: "Other (write a comment)",
+};
+const reasonName = r => (REASONS[r] ?? r).replace(/ \(.*\)$/, "");  // "Other (write a comment)" -> "Other"
+let tab = "pending";
+
+// Builds an element; text goes in as textContent, so book text can never run as code.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(c => c != null && c !== false));
+  return node;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const detail = (await response.json().catch(() => ({}))).detail;
+    const text = typeof detail === "string" ? detail : detail?.[0]?.msg ?? response.statusText;
+    throw new Error(text.replace(/^Value error, /, ""));
+  }
+  return response.json();
+}
+
+async function showTabs() {
+  const counts = await Promise.all(["pending", "approved", "rejected"].map(
+    async s => [s, (await api(`/questions?status=${s}&limit=200`)).length]));
+  document.getElementById("tabs").replaceChildren(...counts.map(([s, n]) =>
+    el("button", { textContent: `${s[0].toUpperCase() + s.slice(1)} · ${n}`, ariaPressed: String(s === tab),
+                   onclick: () => { tab = s; refresh(); } })));
+}
+
+function card(q) {
+  const options = q.Options && el("ol", { type: "A" },
+    ...q.Options.map(o => el("li", { className: o === q.Answer ? "correct" : "", textContent: o })));
+  const answer = !q.Options && el("p", { className: "answer" }, el("b", { textContent: "Answer: " }), q.Answer);
+  const level = el("select", { ariaLabel: `Difficulty of question ${q.Id}` },
+    ...LEVELS.map(d => el("option", { value: d, textContent: levelName(d), selected: d === q.Difficulty })));
+  const comment = el("textarea", { className: "comment", rows: 2, maxLength: 1000, value: q.ReviewComment ?? "",
+    placeholder: "Reviewer comment (optional; needed for “Other”)", ariaLabel: `Comment on question ${q.Id}` });
+  const reason = q.ReviewStatus !== "rejected" && el("select", { ariaLabel: `Why reject question ${q.Id}` },
+    el("option", { value: "", textContent: "Why reject?" }),
+    ...Object.entries(REASONS).map(([value, label]) => el("option", { value, textContent: label })));
+  const message = el("p", { className: "error", role: "alert" });
+  const review = status => () => {
+    if (status === "rejected" && !reason.value) { message.textContent = "Choose why you reject it."; reason.focus(); return; }
+    api(`/questions/${q.Id}`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, difficulty: level.value, comment: comment.value,
+                             reason: status === "rejected" ? reason.value : null }) })
+      .then(refresh).catch(error => { message.textContent = error.message; });
+  };
+  const verdict = q.RejectReason && el("p", { className: "note bad", textContent: `Rejected: ${reasonName(q.RejectReason)}` });
+  const warning = q.CheckNotes && el("p", { className: "note warn", textContent: `⚠ Check: ${q.CheckNotes}` });
+  return el("article", { className: "card" },
+    el("div", { className: "meta", textContent:
+      `${LABEL[q.QuestionType]} · ${levelName(q.Difficulty)} · #${q.Id}${q.Topic ? ` · ${q.Topic}` : ""}` }),
+    el("p", { className: "q", textContent: q.QuestionText }), options, answer,
+    el("blockquote", { textContent: `“${q.Evidence}”` }),
+    el("p", { className: "source", textContent: `${q.SectionPath ?? "No section"} · p${q.PageStart}-${q.PageEnd}` }),
+    warning, verdict, comment,
+    el("div", { className: "actions" },
+      reason,
+      q.ReviewStatus !== "approved" && el("button", { className: "approve", textContent: "Approve", onclick: review("approved") }),
+      q.ReviewStatus !== "rejected" && el("button", { className: "reject", textContent: "Reject", onclick: review("rejected") }),
+      q.ReviewStatus !== "pending" && el("button", { textContent: "Back to pending", onclick: review("pending") }),
+      el("label", { className: "meta" }, "Difficulty ", level)),
+    message);
+}
+
+async function refresh() {
+  await showTabs();
+  const questions = await api(`/questions?status=${tab}&limit=200`);
+  const counts = {};
+  for (const q of questions) counts[q.RejectReason] = (counts[q.RejectReason] ?? 0) + 1;
+  const summary = tab === "rejected" && questions.length && el("p", { className: "reasons", textContent:
+    "Why rejected: " + Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([r, n]) => `${reasonName(r)} ${n}`).join(" · ") });
+  document.getElementById("list").replaceChildren(...[summary, ...(questions.length ? questions.map(card)
+    : [el("p", { className: "empty", textContent: `No ${tab} questions.` })])].filter(Boolean));
+}
+
+document.getElementById("generate").onsubmit = async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(event.target));
+  data.count = Number(data.count);
+  const status = document.getElementById("job"), button = document.getElementById("go");
+  const started = Date.now();
+  const show = (text, busy, failed = false) => {
+    status.className = failed ? "failed" : "";
+    status.replaceChildren(...(busy ? [el("span", { className: "dot", ariaHidden: "true" })] : []), text);
+  };
+  button.disabled = true;
+  try {
+    let job = await api("/questions/generate", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+    while (job.status === "queued" || job.status === "running") {
+      const s = Math.round((Date.now() - started) / 1000);
+      show(`${job.status === "queued" ? "Waiting" : "Writing and checking against the book"} · ${job.question_ids.length} of ${job.requested} saved · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`, true);
+      await new Promise(r => setTimeout(r, 3000));
+      const saved = job.question_ids.length;
+      job = await api(`/jobs/${job.id}`);
+      // reload the list only when a new question arrives, so a comment being typed is not wiped
+      if (tab === "pending" && job.question_ids.length !== saved) refresh();
+    }
+    if (job.status === "failed") show(`Failed: ${job.message}`, false, true);
+    else show(`Done · ${job.question_ids.length} saved${job.message ? " · " + job.message : ""}`, false);
+  } catch (error) {
+    show(`Error: ${error.message}`, false, true);
+  }
+  button.disabled = false;
+  tab = "pending"; refresh();
+};
+
+document.querySelector("#generate select[name=difficulty]").append(
+  ...LEVELS.map(d => el("option", { value: d, textContent: levelName(d) })));
+
+refresh().catch(error => {
+  document.getElementById("list").replaceChildren(el("p", { className: "empty", textContent: `Could not load questions: ${error.message}` }));
+});
+</script>
+</body>
+</html>
