@@ -17,7 +17,7 @@ VALUES (:chunk_id, :template_id, :question_type, :question, :answer, :options, :
 LIST_SQL = """
 SELECT TOP (:limit) q.Id, q.QuestionType, q.QuestionText, q.Answer, q.Options, q.Difficulty, q.Evidence,
        q.ReviewStatus, q.RejectReason, q.ReviewComment, q.ReviewedAt, q.ReviewedBy, q.CheckNotes, q.Topic,
-       q.RevisionOf, q.OriginalVersion, q.EditedAt,
+       q.RevisionOf, q.OriginalVersion, q.EditedAt, q.CreatedAt,
        c.SectionPath, c.PageStart, c.PageEnd
 FROM dbo.Questions q JOIN dbo.Chunks c ON c.Id = q.ChunkId
 WHERE q.ReviewStatus = :status {type_filter}
@@ -50,6 +50,38 @@ def current_version(engine: Engine, question_id: int) -> dict | None:
         return None
     return {"question": row.QuestionText, "options": json.loads(row.Options) if row.Options else None,
             "answer": row.Answer}
+
+
+# A rejected question as its reviewer corrected it becomes a new question to review, pointing to the rejected one.
+# Source 'reviewer' marks text that no model wrote; OriginalVersion keeps the rejected text for comparison.
+COPY_SQL = text("""
+INSERT INTO dbo.Questions (ChunkId, TemplateId, QuestionType, QuestionText, Answer, Options, Explanation,
+    Difficulty, BloomLevel, Source, GroundednessScore, ModelName, Evidence, Topic, RevisionOf, OriginalVersion, EditedAt)
+OUTPUT INSERTED.Id
+SELECT ChunkId, TemplateId, QuestionType, :question, :answer, :options, Explanation,
+    Difficulty, BloomLevel, 'reviewer', GroundednessScore, ModelName, Evidence, Topic, Id, :original, SYSUTCDATETIME()
+FROM dbo.Questions WHERE Id = :id
+""")
+LATER_VERSION_SQL = text(
+    "SELECT TOP 1 Id FROM dbo.Questions WHERE RevisionOf = :id AND ReviewStatus IN ('pending', 'approved') ORDER BY Id")
+
+
+def later_version(engine: Engine, question_id: int) -> int | None:
+    """A pending or approved question that already replaces this one."""
+    with engine.connect() as connection:
+        return connection.execute(LATER_VERSION_SQL, {"id": question_id}).scalar()
+
+
+def save_corrected_copy(engine: Engine, question_id: int, question: str, options: list[str] | None,
+                        answer: str) -> int | None:
+    """Saves the reviewer's correction of a rejected question as a new pending question; returns its id."""
+    original = current_version(engine, question_id)
+    if original is None:
+        return None
+    values = {"id": question_id, "original": json.dumps(original, ensure_ascii=False), "question": question,
+              "options": json.dumps(options, ensure_ascii=False) if options else None, "answer": answer}
+    with engine.begin() as connection:
+        return connection.execute(COPY_SQL, values).scalar()
 
 
 def set_english_comment(engine: Engine, question_id: int, english: str) -> bool:
@@ -87,6 +119,17 @@ def find_repeat(engine: Engine, question_type: str, answer: str, exclude: int | 
 
 TOPIC_SQL = text("SELECT QuestionText, Answer FROM dbo.Questions "
                  "WHERE Topic = :topic AND ReviewStatus IN ('approved', 'pending') ORDER BY Id")
+
+
+TOPIC_OPTIONS_SQL = text("SELECT Id, Options FROM dbo.Questions WHERE Topic = :topic AND Options IS NOT NULL "
+                         "AND ReviewStatus IN ('approved', 'pending') ORDER BY Id")
+
+
+def topic_option_sets(engine: Engine, topic: str) -> list[tuple[str, list[str]]]:
+    """The options of the topic's approved and pending questions, as ("#96", options)."""
+    with engine.connect() as connection:
+        rows = connection.execute(TOPIC_OPTIONS_SQL, {"topic": topic}).all()
+    return [(f"#{row.Id}", json.loads(row.Options)) for row in rows]
 
 
 def topic_questions(engine: Engine, topic: str) -> list[tuple[str, str]]:

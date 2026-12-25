@@ -23,6 +23,7 @@ from app.generation.checks import (
     giveaway_word,
     name_key,
     normalize,
+    same_options,
     source_case,
     split_sentences,
     topic_words,
@@ -39,15 +40,17 @@ from app.generation.schemas import (
     McqDraft,
     McqStem,
     QuestionType,
+    RankedChoices,
     TrueFalseAnswer,
     TrueFalseDraft,
     WrongOptions,
 )
-from app.generation.repository import find_repeat, topic_questions
+from app.generation.repository import find_repeat, topic_option_sets, topic_questions
 from app.generation.templates import Template, load_templates
 from app.retrieval import ChunkRetriever
 from app.review_export import REASONS
 from app.review_store import rejected_examples
+from app.sources import unknown_documents
 
 logger = logging.getLogger("app.generation")
 
@@ -93,6 +96,19 @@ Rules:
 <context>
 {context}
 </context>
+
+Question: {question}
+Correct answer: {answer}"""
+
+# The reviewer replaced invented or generic wrong options ("Black box Pattern", "Asynchronous communication") with
+# other patterns of the course, the ones a student could confuse with the answer in that situation (16 Dec).
+CHOICES_PROMPT = """This exam question describes a situation and asks which concept fits it. The correct answer is given.
+From the list below, choose the wrong answers that are most tempting in this situation: the ones a student who only half understands them would most likely confuse with the correct answer here. Rank them, most tempting first, and give at least four.
+Leave out any that would also fit the situation, so that exactly one answer stays correct.
+Copy each name exactly as the list writes it.
+For each, give one short sentence on why a half-prepared student might pick it and one on why it does not fit.
+
+List: {choices}
 
 Question: {question}
 Correct answer: {answer}"""
@@ -331,14 +347,15 @@ def _notes(draft: McqDraft, ignore: frozenset[str] = frozenset()) -> list[str]:
 
 def _assemble(
     stem: McqStem, usable: list[str], sentence_count: int, context: str, example_options: frozenset[str], strict: bool,
-    ignore: frozenset[str] = frozenset(), own_name: str | None = None,
+    ignore: frozenset[str] = frozenset(), own_name: str | None = None, ranked: bool = False,
 ) -> tuple[McqDraft | None, str | None, list[str]]:
     """Builds the question from the first 4 usable options; once, swaps out options the blind check also finds correct.
-    When not strict, a question that passes every hard rule but not the blind check is kept with a warning."""
+    When not strict, a question that passes every hard rule but not the blind check is kept with a warning.
+    `ranked`: the options are already in order of how tempting they are, so that order is kept."""
     answer = normalize(stem.answer)
-    # wrong options as long as the answer first, so the correct one does not stand out by its length
-    size = len(stem.answer.split())
-    usable = sorted(usable, key=lambda option: abs(len(option.split()) - size))
+    if not ranked:  # wrong options as long as the answer first, so the correct one does not stand out by its length
+        size = len(stem.answer.split())
+        usable = sorted(usable, key=lambda option: abs(len(option.split()) - size))
     problem, kept = None, None  # kept: the last draft that passed the hard rules, and what the blind reader chose
     for _ in range(2):  # the second round is the repair
         if len(usable) < 4:
@@ -367,34 +384,62 @@ def _assemble(
     return None, problem or f"only {len(usable)} candidates were usable", []
 
 
+def _from_list(chosen: list[str], choices: list[str]) -> list[str]:
+    """The chosen names as the list writes them, in the model's order; names not on the list are dropped."""
+    spelled = {name_key(choice): choice for choice in choices}
+    picked = [spelled.get(name_key(option)) for option in chosen]
+    return list(dict.fromkeys(option for option in picked if option))
+
+
 def _with_wrong_options(
     stem: McqStem, chunk: Document, sentence_count: int, example_options: frozenset[str], avoid: list[str] | None = None,
     always_strict: bool = False, ignore: frozenset[str] = frozenset(), own_name: str | None = None,
+    choices: list[str] | None = None, used: list[tuple[str, list[str]]] | None = None,
 ) -> tuple[McqDraft | None, str | None, list[str]]:
     """Adds four wrong options: 8 candidates are written, checked one by one, and the best 4 kept.
     `always_strict` (scenario questions): the blind re-answer must pick only the answer on every try, because it is
     the only check that compares the situation with the alternatives (a yes/no fit judge with qwen3:8b accepted
-    every answer, even clearly wrong ones, in a test on 13 Dec)."""
+    every answer, even clearly wrong ones, in a test on 13 Dec).
+    `choices`: the wrong options are chosen from this list (the course's other patterns) instead of written.
+    `used`: the options of the topic's other questions; nearly the same set again is retried, then a warning."""
     context = "\n\n".join([chunk.page_content, *_related_chunks(chunk, f"{stem.question} {stem.answer}")])
-    writer = _chat(get_settings().generation_temperature).with_structured_output(WrongOptions, method="json_schema")
+    schema = RankedChoices if choices else WrongOptions
+    writer = _chat(get_settings().generation_temperature).with_structured_output(schema, method="json_schema")
+    taken = list(dict.fromkeys(option for _, options in used or [] for option in options))
     problem = None
     attempts = get_settings().generation_attempts
     for attempt in range(1, attempts + 1):
-        prompt = WRONG_OPTIONS_PROMPT.format(context=context, question=stem.question, answer=stem.answer)
+        if choices:
+            prompt = CHOICES_PROMPT.format(choices="; ".join(choices), question=stem.question, answer=stem.answer)
+        else:
+            prompt = WRONG_OPTIONS_PROMPT.format(context=context, question=stem.question, answer=stem.answer)
+            if taken:
+                prompt += ("\n\nOther questions on this topic already use these options; where the context names "
+                           "other concepts of the same kind, use those instead: " + "; ".join(taken))
         if avoid:  # the reviewer's feedback on similar questions
             prompt += "\n\nReviewers rejected these similar questions; avoid the same mistakes:\n" + "\n".join(
                 f"- {item}" for item in avoid)
         if problem:
-            prompt += f"\n\nYour previous candidates were rejected: {problem}. Write eight different ones."
+            prompt += (f"\n\nYour previous candidates were rejected: {problem}. "
+                       + ("Choose and rank again." if choices else "Write eight different ones."))
         try:
             candidates = [clean_option(item.option) for item in writer.invoke(prompt).wrong_options]
         except OutputParserException:
             problem = "wrong options did not match the schema"
         else:
-            usable, first_problem = _usable_options(candidates, _without_name(stem, own_name), context, example_options)
+            if choices:  # the list's own names, not the style example's: the example check does not apply
+                candidates = _from_list(candidates, choices)
+            usable, first_problem = _usable_options(candidates, _without_name(stem, own_name), context,
+                                                    frozenset() if choices else example_options)
             # the last try is not strict: the giveaway word and the blind check become warnings
+            strict = attempt < attempts
             draft, problem, notes = _assemble(stem, usable, sentence_count, context, example_options,
-                                              attempt < attempts or always_strict, ignore, own_name)
+                                              strict or always_strict, ignore, own_name, ranked=bool(choices))
+            same = same_options(draft.options, used or []) if draft is not None else None
+            if same and strict:
+                draft, problem = None, f"the options are nearly the same as those of question {same}; use other wrong options"
+            elif same:
+                notes = [*notes, f"Nearly the same options as {same}"]
             if draft is not None:
                 # the model sometimes lower-cases names ("mvc"); write each option as the source does
                 draft = draft.model_copy(update={"options": [source_case(o, context) for o in draft.options],
@@ -418,7 +463,8 @@ def generate_from_chunk(
     avoid: list[str] | None = None, asked: list[str] | None = None, revise: str | None = None,
     label: str | None = None, revision_of: int | None = None, taken: set[str] | None = None,
     taken_names: list[str] | None = None, about: str | None = None, focus: str | None = None,
-    own_name: str | None = None,
+    own_name: str | None = None, choices: list[str] | None = None,
+    used_options: list[tuple[str, list[str]]] | None = None,
 ) -> GeneratedQuestion | None:
     """One question from one chunk, or None after the allowed attempts. `asked`: questions of this run to avoid
     repeating; `revise`: a rejected question and the reviewer's reasons; `label`: the topic name to save;
@@ -426,7 +472,9 @@ def generate_from_chunk(
     `taken_names`: the same answers as written, shown to the model so it does not waste tries on them;
     `about`: a regular expression the question itself must match (it names its own pattern, so it cannot drift);
     `focus`: an instruction on what to ask about, added to the prompt; `own_name`: the pattern's full name (regular
-    expression), which the option checks ignore in the question so that its parts may be options."""
+    expression), which the option checks ignore in the question so that its parts may be options;
+    `choices`: names to choose the wrong options from (the course's patterns; the answer's own is left out);
+    `used_options`: the options of the topic's other questions, as ("#96", options)."""
     settings = get_settings()
     sentences = split_sentences(chunk.page_content)
     example_options = frozenset(normalize(option) for template in templates for option in template.options or [])
@@ -470,9 +518,13 @@ def generate_from_chunk(
                 try:
                     problem = _second_opinion_problem(draft, chunk, _evidence(draft, sentences), scenario)
                     if problem is None and isinstance(draft, McqStem):
+                        pool = [choice for choice in choices or []
+                                if name_key(choice) != name_key(draft.answer)
+                                and not (own_name and re.search(own_name, choice, re.IGNORECASE))]
                         draft, problem, notes = _with_wrong_options(
                             draft, chunk, len(sentences), example_options, [*(avoid or []), *([revise] if revise else [])],
-                            always_strict=scenario, ignore=ignore, own_name=None if scenario else own_name)
+                            always_strict=scenario, ignore=ignore, own_name=None if scenario else own_name,
+                            choices=pool or None, used=used_options)
                 except OutputParserException:
                     problem = "a checker returned unreadable output"
         if problem is None:
@@ -511,25 +563,34 @@ def generate_questions(
     topic: str, question_type: QuestionType, count: int, difficulty: DifficultyChoice = "mix",
     source: str | None = None, style: str = "standard", per_chunk: int = 1, label: str | None = None,
     mention: str | None = None, exclude: list[str] | None = None, focus: str | None = None,
-    own_name: str | None = None,
+    own_name: str | None = None, choices: list[str] | None = None, documents: list[int] | None = None,
 ) -> Iterator[GeneratedQuestion]:
     """Yields up to `count` questions, best match first. `source`: only "book" or only "slides" (None: both).
+    `documents`: only these documents, by id (see `python -m app.sources`); with `source`, both must match.
     `style`: "standard" or "scenario". `per_chunk` > 1 lets one chunk give several questions on different
     facts, for a small source such as one pattern's slides. `mention`: a pattern (regular expression, any case)
     that a chunk must contain, so that questions on one pattern do not drift to its neighbours. `exclude`: answers
-    that are not allowed (other patterns' names, so the questions stay on this pattern's own details)."""
+    that are not allowed (other patterns' names, so the questions stay on this pattern's own details).
+    `choices`: names the wrong options are chosen from (for "which pattern fits" questions: the course's patterns)."""
     templates = load_templates(question_type, style)
     if not templates:
         raise ValueError(f"No active {style} template for question type '{question_type}'.")
+    if source not in (None, "book", "slides"):
+        raise ValueError(f"Unknown source '{source}': use 'book' or 'slides'.")
+    missing = unknown_documents(get_engine(), documents or [])
+    if missing:
+        raise ValueError(f"No document with id {', '.join(map(str, missing))}; see `python -m app.sources`.")
     minimum = get_settings().min_topic_similarity
     # spare chunks, because many drafts fail and the chapter lock below drops some
-    chunks = [c for c in ChunkRetriever(k=4 * count + 6, kind=source).invoke(topic)
+    chunks = [c for c in ChunkRetriever(k=4 * count + 6, kind=source, documents=documents).invoke(topic)
               if c.metadata["similarity"] >= minimum]
     if mention:  # titled after it, or named at least twice: one passing mention in an overview is not enough
         chunks = [c for c in chunks if re.search(mention, c.metadata["section_path"] or "", re.IGNORECASE)
                   or len(re.findall(mention, c.page_content, re.IGNORECASE)) >= 2]
     if not chunks:
-        raise OffTopicError(f"No {source or 'book or slide'} section is close to '{topic}'.")
+        where = (f"document {', '.join(map(str, documents))}" if documents
+                 else {"book": "book", "slides": "slide"}.get(source, "book or slide"))
+        raise OffTopicError(f"No {where} section is close to '{topic}'.")
     # chapter first: chunks from the best match's chapter come first, so "security" does not drift into
     # "safety" while its own chapter still has material; other chapters are used only after it runs out
     chapter = _chapter(chunks[0])
@@ -544,6 +605,7 @@ def generate_questions(
     asked = [f"{question} (answer: {answer})" for question, answer in earlier]
     taken = {normalize(answer) for _, answer in earlier} | {normalize(answer) for answer in exclude or []}
     taken_names = [answer for _, answer in earlier] + list(exclude or [])
+    used_options = topic_option_sets(get_engine(), label or topic)
     for chunk in chunks:
         saved_here = failed_here = 0
         # the best chunks give their questions first; a chunk is dropped after its second failed round
@@ -554,7 +616,7 @@ def generate_questions(
             question = generate_from_chunk(chunk, question_type, topic, templates, _level(difficulty, produced),
                                            avoid, asked, label=label, taken=taken, taken_names=taken_names,
                                            about=mention if style == "standard" else None, focus=focus,
-                                           own_name=own_name)
+                                           own_name=own_name, choices=choices, used_options=used_options)
             if question is None:
                 failed_here += 1
                 continue
@@ -563,6 +625,8 @@ def generate_questions(
             asked.append(f"{question.question} (answer: {question.answer})")
             taken.add(normalize(question.answer))
             taken_names.append(question.answer)
+            if question.options:
+                used_options.append(("an earlier question of this run", question.options))
             yield question
 
 
@@ -614,10 +678,12 @@ def revise_question(question_id: int, style: str = "standard") -> GeneratedQuest
     asked = [f"{question} (answer: {answer})" for question, answer in earlier]
     taken = {normalize(answer) for _, answer in earlier}  # the rejected question itself is not among them
     templates = load_templates(row.QuestionType, style)
+    used_options = topic_option_sets(get_engine(), label)  # the rejected question itself is not among them
     for chunk in chunks[:3]:
         question = generate_from_chunk(chunk, row.QuestionType, topic, templates, row.Difficulty or "medium",
                                        asked=asked, revise=revise, label=label, revision_of=question_id,
-                                       taken=taken, taken_names=[answer for _, answer in earlier])
+                                       taken=taken, taken_names=[answer for _, answer in earlier],
+                                       used_options=used_options)
         if question is not None:
             return question
     return None

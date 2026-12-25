@@ -39,6 +39,11 @@ class WrongOptions(BaseModel):
     wrong_options: list[WrongOption] = Field(min_length=6, max_length=8)  # 8 asked, 6 accepted
 
 
+class RankedChoices(BaseModel):
+    """Wrong options chosen from a given list, most tempting first."""
+    wrong_options: list[WrongOption] = Field(min_length=4)
+
+
 class TrueFalseDraft(DraftBase):
     question: str = Field(description="A statement, not a question.")
     answer: Literal["True", "False"]

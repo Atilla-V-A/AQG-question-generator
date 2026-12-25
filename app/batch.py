@@ -7,7 +7,9 @@ A generate job: {"topic": "broker pattern", "label": "Applied Patterns: Broker",
 "source": "slides", "style": "standard", "per_chunk": 3, "difficulty": "mix", "mention": "broker"};
 only "topic" is required. "mention" is a pattern that a chunk must contain; "exclude" lists answers not allowed;
 "focus" is an instruction on what to ask about;
-"name" is the pattern's full name, which the option checks ignore in the question.
+"name" is the pattern's full name, which the option checks ignore in the question;
+"choices" lists names the wrong options are chosen from (for "which pattern fits": the course's patterns);
+"documents" lists the ids of the only documents to use (`python -m app.sources` shows them).
 Redirect the output to reports/raw/ to keep it: it is the raw log of the run.
 """
 import argparse
@@ -22,7 +24,8 @@ from app.generation.generator import generate_questions, revise_question
 from app.generation.repository import save_question
 from app.generation.schemas import GeneratedQuestion
 
-GENERATE_KEYS = {"topic", "label", "count", "source", "style", "per_chunk", "difficulty", "type", "mention", "exclude", "focus", "name"}
+GENERATE_KEYS = {"topic", "label", "count", "source", "style", "per_chunk", "difficulty", "type", "mention", "exclude",
+                 "focus", "name", "choices", "documents"}
 
 
 class Progress(logging.Handler):
@@ -66,14 +69,15 @@ def run_generate(jobs: list[dict], progress: Progress) -> None:
             print(f"SKIP job {job}: needs 'topic'; unknown keys {sorted(unknown)}", flush=True)
             continue
         label, count = job.get("label") or job["topic"], job.get("count", 5)
-        print(f"=== {label} (search: {job['topic']}, {count} {job.get('style', 'standard')}, "
-              f"source {job.get('source') or 'all'}) ===", flush=True)
+        where = f"documents {job['documents']}" if job.get("documents") else f"source {job.get('source') or 'all'}"
+        print(f"=== {label} (search: {job['topic']}, {count} {job.get('style', 'standard')}, {where}) ===", flush=True)
         ids = []
         try:
             for question in generate_questions(
                     job["topic"], job.get("type", "mcq"), count, job.get("difficulty", "mix"), job.get("source"),
                     job.get("style", "standard"), job.get("per_chunk", 1), label, job.get("mention"),
-                    job.get("exclude"), job.get("focus"), job.get("name")):
+                    job.get("exclude"), job.get("focus"), job.get("name"), job.get("choices"),
+                    job.get("documents")):
                 question_id = save_question(engine, question, "bank")
                 produced += 1
                 ids.append(question_id)

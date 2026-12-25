@@ -25,6 +25,16 @@ def page_range(value: str) -> tuple[int, int]:
         raise argparse.ArgumentTypeError("use FIRST-LAST, for example 16-478") from None
 
 
+def expand(paths: list[Path]) -> list[Path]:
+    """Expands wildcards such as slides\\*.pdf, which Windows shells pass on as they are (macOS and Linux shells
+    expand them before Python sees them). A pattern that matches nothing stays, so it is reported as not found."""
+    expanded = []
+    for path in paths:
+        matches = sorted(path.parent.glob(path.name)) if any(c in path.name for c in "*?[") else []
+        expanded.extend(matches or [path])
+    return expanded
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m app.ingest", description="Load a PDF book or lecture slides into the database.")
     parser.add_argument("pdf", type=Path, nargs="+", help="one book, or several slide decks with --slides")
@@ -35,6 +45,7 @@ def main() -> int:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx2").setLevel(logging.WARNING)
+    args.pdf = expand(args.pdf)
     missing = [str(pdf) for pdf in args.pdf if not pdf.is_file()]
     if missing:
         parser.error(f"file not found: {', '.join(missing)}")

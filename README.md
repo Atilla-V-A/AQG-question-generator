@@ -8,6 +8,8 @@ It was built for a university software architecture course, on *Software Archite
 (4th ed.) and the course's slides. Everything runs on one computer: the models are local and the
 source material never leaves the machine.
 
+To run it yourself, follow [Install on your own computer](#install-on-your-own-computer).
+
 ## What it produces
 
 Multiple-choice (five options), true/false, open-ended and scenario questions, at five difficulty
@@ -24,7 +26,8 @@ saved question records:
 1. **Ingest.** The book is split into chunks of about 600 tokens along its sections. Slides are
    grouped whole, about 350 tokens per chunk, with the deck and slide title as the section.
 2. **Embed and search.** Chunks are embedded with `qwen3-embedding:0.6b` and stored in a SQL
-   Server 2025 `VECTOR(1024)` column. A topic is matched by cosine distance. If no chunk is close
+   Server 2025 `VECTOR(1024)` column. A topic is matched by cosine distance, in every document or
+   only in the ones chosen (see [Choose the source](#choose-the-source)). If no chunk is close
    enough, the request is refused instead of answered from nowhere. Chunks from the topic's own
    chapter are tried first.
 3. **Draft.** `qwen3:8b` writes a question from one chunk, following few-shot templates stored in
@@ -35,8 +38,10 @@ saved question records:
    and the slower thinking mode only if it passes.
 5. **Wrong options.** For multiple choice, the model proposes eight wrong options from the chunk
    and nearby chunks of the same chapter. Each is checked on its own, and four are kept, close in
-   length to the answer. Then a reader without the key answers the question again. If it picks
-   another option as correct, that option is replaced.
+   length to the answer. For "which pattern fits" questions, a plan can instead give the course's
+   patterns, and the model picks the most tempting wrong ones from that list. Then a reader without
+   the key answers the question again. If it picks another option as correct, that option is
+   replaced.
 6. **Retry or keep.** A draft that fails is retried up to three times, each time a little bolder
    (temperature 0.4, 0.6, 0.8), and the model is told what was wrong. On the last try, problems of
    style are kept as warnings rather than rejections.
@@ -50,6 +55,7 @@ saved question records:
 - "all of the above"
 - a question that refers to "the text" or "the chapter"
 - an answer longer than six words
+- an answer of the wrong kind: a quality attribute where the question asks for a tactic or pattern
 - an answer another question of the topic already uses
 - a question that repeats an earlier one
 
@@ -59,6 +65,7 @@ saved question records:
 - the correct option is the longest
 - the second reader chose differently
 - a possible repeat of a saved question
+- nearly the same options (four of five) as another question of the topic
 
 These checks are strict on the first two tries.
 
@@ -112,7 +119,8 @@ enough to decide on their own, so the reviewer makes the final call.
 app/
   ingest/            PDF and slide loading, chunking, saving documents
   embed.py           embeddings for chunks that have none
-  retrieval.py       vector search (book, slides or both)
+  retrieval.py       vector search (book, slides, chosen documents or all)
+  sources.py         the loaded documents and their ids
   generation/        prompts, drafting, checks, templates, saving
   batch.py           long runs from a JSON plan
   main.py, api.py    FastAPI app; app/static/ is the local review page
@@ -125,35 +133,193 @@ review_site/         hosted review website (static pages and Vercel functions)
 The source PDFs, generated questions, raw run logs and review data are not in the repository.
 They quote copyrighted material and stay on the machine that runs AQG.
 
-## Setup
+## Install on your own computer
 
-| | macOS | Windows |
-|---|---|---|
-| uv | `brew install uv` | `winget install --id=astral-sh.uv -e` |
-| ODBC Driver 18 | `brew tap microsoft/mssql-release https://github.com/Microsoft/homebrew-mssql-release`<br>`brew trust --formula microsoft/mssql-release/msodbcsql18`<br>`HOMEBREW_ACCEPT_EULA=Y brew install msodbcsql18` | Install "ODBC Driver 18 for SQL Server" from Microsoft's download page |
-| Docker | Docker Desktop | Docker Desktop (or a native SQL Server 2025 install) |
-| Ollama | ollama.com | ollama.com |
+These steps take a computer from nothing to a first question. Expect about an hour, most of it
+spent on downloads (about 8 GB).
+
+The steps were tested on macOS with Apple Silicon. The Windows commands are given, but they have
+not been tried on a Windows computer yet.
+
+**You need:**
+- **Memory:** 16 GB. The generation model takes about 6 to 7 GB while it runs, and SQL Server
+  needs 2 GB.
+- **Disk:** about 10 GB free.
+- **Your course material as PDF files:** a book, lecture slides, or both. They are not included.
+
+### Step 1. Install the tools
+
+| Tool | What it is for | macOS | Windows |
+|---|---|---|---|
+| Homebrew | installs the macOS tools below (and Git) | see brew.sh | not needed |
+| Git | downloads AQG | comes with Homebrew | `winget install --id Git.Git -e` |
+| uv | Python and its packages | `brew install uv` | `winget install --id=astral-sh.uv -e` |
+| Docker Desktop | runs SQL Server | docker.com | docker.com (it needs WSL2) |
+| Ollama | runs the models | ollama.com | ollama.com |
+| ODBC Driver 18 | lets Python reach SQL Server | `brew tap microsoft/mssql-release https://github.com/Microsoft/homebrew-mssql-release`<br>`brew trust --formula microsoft/mssql-release/msodbcsql18`<br>`HOMEBREW_ACCEPT_EULA=Y brew install msodbcsql18` | "ODBC Driver 18 for SQL Server" from Microsoft's download page |
+
+On a Mac with Apple Silicon (M1 or later), open Docker Desktop, go to Settings > General, and make
+sure "Use Rosetta for x86_64/amd64 emulation on Apple Silicon" is on. SQL Server is built only for
+Intel processors and runs through Rosetta.
+
+Open Docker Desktop and Ollama once, so that both run in the background. Then check the tools in a
+new terminal. Each command should print a version number:
 
 ```bash
-cp .env.example .env          # set MSSQL_SA_PASSWORD (Windows: copy .env.example .env)
-uv sync
-ollama pull qwen3-embedding:0.6b
-ollama pull qwen3:8b
-docker compose up -d          # SQL Server 2025; data stays in a Docker volume
-uv run uvicorn app.main:app --reload --reload-dir app --reload-dir migrations --port 8000
+git --version
+uv --version
+docker --version
+ollama --version
 ```
 
-On startup the app creates the `Aqg` database and applies the migrations (`AUTO_MIGRATE=false`
-turns this off). The review page is at http://localhost:8000 and the API docs at
-http://localhost:8000/docs.
+To check the ODBC driver on macOS, run `odbcinst -q -d`. It should print
+`[ODBC Driver 18 for SQL Server]`. On Windows, open "ODBC Data Sources (64-bit)": the driver should
+be listed on the Drivers tab.
 
-Windows notes:
-- **Docker.** Docker Desktop needs WSL2.
-- **Native SQL Server 2025.** If you use it instead of Docker, enable TCP/IP on port 1433 in SQL
-  Server Configuration Manager. Also choose Mixed Mode authentication, with the `sa` password from
-  `.env`.
+### Step 2. Download AQG
 
-Never run `docker compose down -v`: `-v` deletes the database volume.
+```bash
+git clone https://github.com/Atilla-V-A/AQG-question-generator.git
+cd AQG-question-generator
+```
+
+Run every later command in this folder.
+
+### Step 3. Choose a database password
+
+```bash
+cp .env.example .env          # Windows: copy .env.example .env
+```
+
+Open `.env` in a text editor (macOS: `open -e .env`, Windows: `notepad .env`). Replace
+`ChangeMe_123!` with your own password.
+- **Rules:** at least 8 characters, with an upper-case letter, a lower-case letter, a digit and a
+  symbol. SQL Server refuses a password that breaks them.
+- **Symbol:** use `_`, `!`, `-` or `.`. A `$`, a quote or a space can break the setup.
+- **Choose it now.** SQL Server keeps the password it first started with. Changing `.env` later
+  does not change it.
+
+Git ignores `.env`, so the password stays on your computer.
+
+### Step 4. Start SQL Server
+
+```bash
+docker compose up -d
+docker compose ps
+```
+
+The first start downloads about 2.2 GB. Repeat `docker compose ps` until the status shows
+`(healthy)`. This takes up to a minute after the download.
+
+If the status shows `unhealthy` or `Restarting`, run `docker compose logs mssql` to see why. The
+usual reason is a password that breaks the rules.
+
+### Step 5. Download the models
+
+```bash
+ollama pull qwen3-embedding:0.6b
+ollama pull qwen3:8b
+ollama list
+```
+
+`ollama list` should show both models, of 639 MB and 5.2 GB.
+
+### Step 6. Install the Python packages
+
+```bash
+uv sync
+```
+
+uv downloads Python 3.13 if the computer does not have it. It puts the packages in a `.venv` folder
+inside the project.
+
+### Step 7. Start AQG
+
+```bash
+uv run uvicorn app.main:app --port 8000
+```
+
+On the first start, AQG creates its database (`Aqg`) and its tables. Wait until the terminal prints
+`Application startup complete`. Then open http://localhost:8000: the review page shows no
+questions yet. The API documentation is at http://localhost:8000/docs.
+
+Leave this terminal open. Open a second terminal in the same folder for the next steps.
+
+### Step 8. Load your course material
+
+**A book.** First see how the book would be split, then save it:
+
+```bash
+uv run python -m app.ingest "path/to/book.pdf" --pages 16-478 --dry-run
+uv run python -m app.ingest "path/to/book.pdf" --pages 16-478
+```
+
+`--pages` is the range of PDF pages to use, as a PDF viewer numbers them, not as they are printed
+on the pages. Leave out the front matter and the index. The first run downloads a small tokenizer
+from Hugging Face, so it needs an internet connection. Its warning about "unauthenticated requests
+to the HF Hub" is harmless.
+
+**Slides.** Load one deck or several at once:
+
+```bash
+uv run python -m app.ingest --slides "path/to/slides/*.pdf"
+```
+
+**Then make the material searchable** and check it:
+
+```bash
+uv run python -m app.embed
+uv run python -m app.sources
+```
+
+`app.sources` lists every document with its id. A note after a document means that some of its
+parts are not embedded yet. Run `app.embed` again; it continues where it stopped.
+
+### Step 9. Generate a first question
+
+On http://localhost:8000, enter a topic that your material covers, for example "availability
+tactics". Choose the source and the question type, then click "Generate questions". A question
+takes one to three minutes on a laptop.
+
+From the terminal it works the same way:
+
+```bash
+uv run python -m app.generation "availability tactics" --type mcq -n 1 --save
+```
+
+### Step 10. Review it
+
+The question appears under "Pending" on the same page, with the sentences that prove it. Approve
+or reject it there.
+
+### Stopping and starting again
+
+- **To stop:** press Ctrl+C in the terminal that runs AQG. Then run `docker compose stop`. The
+  questions stay in the database.
+- **To start again:** open Docker Desktop and Ollama. Run `docker compose start`, then the command
+  of step 7.
+- **Never run `docker compose down -v`.** The `-v` deletes the database with all its questions.
+
+### If something goes wrong
+
+| Message | Cause and fix |
+|---|---|
+| `Login failed for user 'sa'` | The password in `.env` is not the one SQL Server first started with. Put that password back in `.env`. |
+| `Login timeout expired` | SQL Server is not running. Open Docker Desktop, run `docker compose up -d` and wait for `(healthy)`. |
+| `Can't open lib 'ODBC Driver 18 for SQL Server'` | The ODBC driver is not installed (step 1). |
+| `Failed to connect to Ollama` | Ollama is not running. Open the Ollama app. |
+| `model "qwen3:8b" not found` | The model was not downloaded (step 5). |
+| `port is already allocated` (from `docker compose up`) | Another SQL Server uses port 1433. Stop it, or change `"1433:1433"` in `docker-compose.yml` to `"1434:1433"` and add `MSSQL_PORT=1434` to `.env`. |
+| `No book or slide section is close to ...` | The material does not cover the topic, or it is not embedded yet. Check with `uv run python -m app.sources`. |
+
+**Windows with SQL Server installed natively** instead of in Docker: in SQL Server Configuration
+Manager, enable TCP/IP on port 1433. Choose Mixed Mode authentication, with the `sa` password from
+`.env`.
+
+**For development**, start AQG with
+`uv run uvicorn app.main:app --reload --reload-dir app --reload-dir migrations --port 8000`. It
+restarts when the code changes. `AUTO_MIGRATE=false` in `.env` stops AQG from applying migrations
+on startup.
 
 ## Usage
 
@@ -162,12 +328,34 @@ Never run `docker compose down -v`: `-v` deletes the database volume.
 ```bash
 uv run python -m app.ingest "path/to/book.pdf" --pages 16-478 --dry-run   # inspect the chunks
 uv run python -m app.ingest "path/to/book.pdf" --pages 16-478             # save them
-uv run python -m app.ingest --slides path/to/decks/*.pdf                  # one document per deck
+uv run python -m app.ingest --slides "path/to/decks/*.pdf"                # one document per deck
 uv run python -m app.embed                                                # safe to rerun
+uv run python -m app.sources                                              # the documents and their ids
 uv run python -m app.retrieval "containers versus virtual machines"       # try a search
 ```
 
 `--pages` takes PDF page numbers. Use a licensed copy of the book.
+
+### Choose the source
+
+By default a question can come from any loaded document. It can also be limited to the book, to
+the slides, or to chosen documents:
+
+```bash
+uv run python -m app.generation "broker pattern" --source slides       # only the slides
+uv run python -m app.generation "broker pattern" --documents 16 17     # only these two decks
+uv run python -m app.retrieval "broker pattern" --documents 16 17      # see what that search finds
+```
+
+- **Ids:** `uv run python -m app.sources` lists them, and `GET /sources` returns them.
+- **Review page:** the Source menu offers book and slides, the book only, all slides, or one
+  slide deck.
+- **API:** `POST /questions/generate` takes `"source": "book"` or `"slides"`, or
+  `"documents": [16, 17]`.
+- **Batch plans:** the same two keys, `source` and `documents`.
+
+The question and its evidence always come from the chosen documents. Wrong options can also come
+from nearby parts of the same chapter or lecture.
 
 ### Generate
 
@@ -194,14 +382,17 @@ A generate job looks like this:
 ```
 
 - **`source`:** `book` or `slides`. Leave it out to use both.
+- **`documents`:** the ids of the only documents to use, such as `[16, 17]`.
 - **`style`:** `standard` or `scenario`.
 - **`per_chunk`:** lets one chunk give several questions.
 - **`mention`, `exclude`, `focus`, `name`:** keep a run on one pattern. See `app/batch.py`.
+- **`choices`:** a list of names that the wrong options are chosen from, such as the course's patterns.
 
 ### Review
 
 | Endpoint | What it does |
 |---|---|
+| `GET /sources` | The loaded documents, with the ids that choose them |
 | `POST /questions/generate` | Starts a background job and returns its id |
 | `GET /jobs/{id}` | The job's progress (kept in memory until restart) |
 | `GET /questions` | Questions with evidence; only `approved` unless `status` is set |
@@ -237,6 +428,8 @@ uv run python -m app.question_edit corrections.json --dry-run
 #  {"id": 35, "field": "question", "old": "words", "new": "other words"},
 #  {"id": 26, "comment_en": "checked English version of the comment"}]
 ```
+With `"as_new": true`, a rejected question is not changed. Its corrected version is saved as a new question
+to review, which points to the rejected one and has the source `reviewer`.
 
 ### Migrations
 

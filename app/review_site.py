@@ -25,13 +25,18 @@ LEVELS = {"very_easy", "easy", "medium", "hard", "very_hard"}
 SITE_REVIEWER = "review website"  # ReviewedBy for every decision made on the site
 
 
+def _utc(value) -> str | None:
+    """The database keeps UTC times without a zone; the "Z" lets each browser show its own local time."""
+    return f"{value.isoformat()}Z" if value else None
+
+
 def _item(q: dict) -> dict:
     unit = "slides" if (q["SectionPath"] or "").startswith("Lecture slides") else "pages"
     return {"id": q["Id"], "topic": q["Topic"] or "No topic", "type": TYPES.get(q["QuestionType"], q["QuestionType"]),
             "difficulty": q["Difficulty"], "question": q["QuestionText"], "options": q["Options"],
             "answer": q["Answer"], "evidence": q["Evidence"],
             "source": f"{q['SectionPath'] or 'No section'} · {unit} {q['PageStart']}-{q['PageEnd']}",
-            "notes": q["CheckNotes"]}
+            "notes": q["CheckNotes"], "created": _utc(q["CreatedAt"])}
 
 
 def _write(path, data: list[dict]) -> None:
@@ -55,7 +60,8 @@ def build(engine: Engine, status: str) -> tuple[int, int]:
         to_review.append(item)
     bank = []
     for q in sorted(list_questions(engine, "approved", None, 10000), key=order):
-        item = {**_item(q), "comment": q["ReviewComment"]}
+        item = {**_item(q), "comment": q["ReviewComment"], "approved": _utc(q["ReviewedAt"]),
+                "edited": _utc(q["EditedAt"])}
         if q["OriginalVersion"]:
             item["original"] = json.loads(q["OriginalVersion"])
         bank.append(item)

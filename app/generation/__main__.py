@@ -15,6 +15,9 @@ def main() -> int:
     parser.add_argument("--type", choices=get_args(QuestionType), default="mcq")
     parser.add_argument("--difficulty", choices=get_args(DifficultyChoice), default="mix")
     parser.add_argument("-n", type=int, default=1, help="number of questions")
+    parser.add_argument("--source", choices=["book", "slides"], help="only the book or only the slides (default: both)")
+    parser.add_argument("--documents", type=int, nargs="+", metavar="ID",
+                        help="only these documents; `python -m app.sources` lists their ids")
     parser.add_argument("--save", action="store_true", help="save to the database as pending")
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -22,10 +25,11 @@ def main() -> int:
 
     produced = 0
     try:
-        for item in generate_questions(args.topic, args.type, args.n, args.difficulty):
+        for item in generate_questions(args.topic, args.type, args.n, args.difficulty, args.source,
+                                       documents=args.documents):
             produced += 1
             print(f"\n[{produced}] {item.question}")
-            for letter, option in zip("ABCD", item.options or []):
+            for letter, option in zip("ABCDE", item.options or []):
                 print(f"    {letter}) {option}")
             print(f"  Answer: {item.answer}")
             if item.explanation:

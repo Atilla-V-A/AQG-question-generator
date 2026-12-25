@@ -10,6 +10,7 @@ from app.generation.repository import list_questions, review_question
 from app.generation.schemas import Difficulty, QuestionType
 from app.review_export import write_review_file
 from app.review_store import store_review
+from app.sources import list_sources, unknown_documents
 
 logger = logging.getLogger("app.api")
 router = APIRouter()
@@ -36,8 +37,17 @@ class Review(BaseModel):
         return self
 
 
+@router.get("/sources")
+def sources() -> list[dict]:
+    """The documents questions can be written from; their ids go in `documents` when generating."""
+    return list_sources(get_engine())
+
+
 @router.post("/questions/generate", status_code=202)
 def generate(request: GenerateRequest) -> Job:
+    missing = unknown_documents(get_engine(), request.documents or [])
+    if missing:  # checked here too, so a wrong id is a 422 and not a failed job
+        raise HTTPException(422, f"No document with id {', '.join(map(str, missing))}.")
     return start_job(request)
 
 

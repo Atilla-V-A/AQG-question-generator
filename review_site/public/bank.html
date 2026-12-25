@@ -21,7 +21,14 @@
   <section id="bank" hidden>
     <div class="bar">
       <div class="progress"><span><b id="total"></b></span><span id="split"></span></div>
-      <div class="tools"><select id="topic" aria-label="Topic"></select></div>
+      <div class="tools">
+        <select id="topic" aria-label="Topic"></select>
+        <select id="order" aria-label="Order">
+          <option value="topic">By topic</option>
+          <option value="approved">Newest approved first</option>
+          <option value="created">Newest added first</option>
+        </select>
+      </div>
     </div>
     <div id="list"></div>
   </section>
@@ -32,7 +39,8 @@
 
 <script>
 const levelName = d => d ? d.replace("_", " ") : "no level";  // very_easy -> very easy
-let questions = [], topic = "";
+const day = iso => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+let questions = [], topic = "", order = "topic";
 
 // Builds an element; text goes in as textContent, so book text can never run as code.
 function el(tag, props = {}, ...children) {
@@ -52,8 +60,12 @@ function card(q) {
   const answer = !q.options && el("p", { className: "answer" }, el("b", { textContent: "Answer: " }), q.answer);
   const corrected = was && el("p", { className: "note good", textContent: "✓ Corrected by the reviewer" +
     (was.question !== q.question ? ` · question was: “${was.question}”` : "") });
+  const dates = [q.created && `added ${day(q.created)}`, q.approved && `approved ${day(q.approved)}`,
+                 q.edited && `corrected ${day(q.edited)}`].filter(Boolean).join(" · ");
   return el("article", { className: "card done" },
-    el("div", { className: "meta", textContent: `#${q.id} · ${q.type} · ${levelName(q.difficulty)}` }),
+    el("div", { className: "meta", textContent: `#${q.id} · ${q.type} · ${levelName(q.difficulty)}` +
+      (order === "topic" ? "" : ` · ${q.topic}`) }),
+    dates && el("div", { className: "meta", textContent: dates }),
     el("p", { className: "q", textContent: q.question }), options, answer, corrected,
     el("p", { className: "label", textContent: "Evidence" }),
     el("blockquote", { textContent: `“${q.evidence}”` }),
@@ -70,10 +82,18 @@ function render() {
     ...topics.map(t => el("option", { value: t, selected: t === topic,
       textContent: `${t} · ${questions.filter(q => q.topic === t).length}` })));
   $("topic").onchange = event => { topic = event.target.value; render(); };
+  $("order").value = order;
+  $("order").onchange = event => { order = event.target.value; render(); };
   const parts = [];
-  for (const t of topics.filter(t => !topic || t === topic)) {
-    const group = questions.filter(q => q.topic === t);
-    parts.push(el("h3", {}, `${t} `, el("span", { textContent: `· ${group.length}` })), ...group.map(card));
+  if (order === "topic") {
+    for (const t of topics.filter(t => !topic || t === topic)) {
+      const group = questions.filter(q => q.topic === t);
+      parts.push(el("h3", {}, `${t} `, el("span", { textContent: `· ${group.length}` })), ...group.map(card));
+    }
+  } else {  // one list, newest first; the topic is shown on each card instead of as a heading
+    const newest = questions.filter(q => !topic || q.topic === topic)
+      .sort((a, b) => (b[order] || "").localeCompare(a[order] || "") || b.id - a.id);
+    parts.push(...newest.map(card));
   }
   if (!parts.length) parts.push(el("p", { className: "empty", textContent: "No approved questions yet." }));
   $("list").replaceChildren(...parts);

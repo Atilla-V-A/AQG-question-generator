@@ -85,6 +85,7 @@ async function api(path, options = {}) {
 
 const statusOf = q => reviews[q.id]?.status ?? "pending";
 const when = iso => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const day = iso => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
 async function open() {
   try {
@@ -192,7 +193,8 @@ function card(q) {
     old.comment && el("p", { textContent: `Your comment: ${old.comment}` }));
 
   return el("article", { className: `card${status === "approved" ? " done" : status === "rejected" ? " no" : ""}` },
-    el("div", { className: "meta", textContent: `#${q.id} · ${q.type} · ${levelName(q.difficulty)}` }),
+    el("div", { className: "meta", textContent: `#${q.id} · ${q.type} · ${levelName(q.difficulty)}` +
+      (q.created ? ` · added ${day(q.created)}` : "") }),
     revision,
     el("p", { className: "q", textContent: q.question }), options, answer,
     el("p", { className: "label", textContent: "Evidence from the book" }),

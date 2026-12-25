@@ -18,6 +18,8 @@ class GenerateRequest(BaseModel):
     type: QuestionType
     difficulty: DifficultyChoice = "mix"
     count: int = Field(default=1, ge=1, le=10)
+    source: Literal["book", "slides"] | None = None  # None: both
+    documents: list[int] | None = Field(default=None, max_length=50)  # only these documents (GET /sources)
 
 
 class Job(BaseModel):
@@ -47,7 +49,8 @@ def get_job(job_id: str) -> Job | None:
 def _run(job: Job, request: GenerateRequest) -> None:
     job.status = "running"
     try:
-        for item in generate_questions(request.topic, request.type, request.count, request.difficulty):
+        for item in generate_questions(request.topic, request.type, request.count, request.difficulty,
+                                       request.source, documents=request.documents):
             job.question_ids.append(save_question(get_engine(), item, "on_demand"))
     except (OffTopicError, ValueError) as error:
         job.status, job.message = "failed", str(error)

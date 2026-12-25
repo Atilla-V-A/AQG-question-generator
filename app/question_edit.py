@@ -6,6 +6,8 @@
 The file is a list of corrections such as {"id": 33, "old": "text now", "new": "corrected text"}.
 By default "old" is a whole option, and the answer changes too when it is that option;
 with "field": "question" it is words in the question text.
+"as_new": true on any correction of a question (meant for rejected ones) saves its corrected version as a new
+question to review, pointing to the old one, which stays as it was.
 An entry {"id": 26, "comment_en": "..."} stores a checked English version of the reviewer's comment.
 """
 import argparse
@@ -17,7 +19,9 @@ from sqlalchemy import Engine
 
 from app.db import get_engine
 from app.generation.checks import normalize
-from app.generation.repository import current_version, edit_question, set_english_comment
+from app.generation.repository import (
+    current_version, edit_question, later_version, save_corrected_copy, set_english_comment,
+)
 from app.review_export import write_review_file
 from app.review_store import store_review
 
@@ -46,11 +50,18 @@ def apply_corrections(engine: Engine, corrections: list[dict], dry_run: bool) ->
     # several corrections to one question are applied one after the other, then saved once
     edited: dict[int, dict] = {}
     translated: dict[int, str] = {}
+    as_new = {int(item["id"]) for item in corrections if item.get("as_new")}
+    # running the file twice must not make a second copy
+    blocked = {question_id: newer for question_id in as_new if (newer := later_version(engine, question_id))}
+    for question_id, newer in blocked.items():
+        print(f"  problem: #{question_id}: #{newer} already replaces it; its corrections are skipped")
     for item in corrections:
         question_id, field = int(item["id"]), item.get("field", "options")
         if "comment_en" in item:
             translated[question_id] = item["comment_en"]
             print(f'{"would set" if dry_run else "set"} #{question_id} English comment: {item["comment_en"][:70]}')
+            continue
+        if question_id in blocked:
             continue
         version = edited.get(question_id) or current_version(engine, question_id)
         if version is None:
@@ -63,16 +74,25 @@ def apply_corrections(engine: Engine, corrections: list[dict], dry_run: bool) ->
         edited[question_id] = new_version
         role = "answer" if field == "options" and version["answer"] == item["old"] else field.rstrip("s")
         print(f'{"would change" if dry_run else "changed"} #{question_id} {role}: "{item["old"]}" -> "{item["new"]}"')
+    copies = {question_id: version for question_id, version in edited.items() if question_id in as_new}
+    for question_id in copies:
+        print(f'{"would save" if dry_run else "saving"} #{question_id} as corrected: a new question to review')
     if dry_run:
         return
     for question_id, version in edited.items():
-        edit_question(engine, question_id, version["question"], version["options"] or None, version["answer"])
+        if question_id in copies:
+            new_id = save_corrected_copy(engine, question_id, version["question"], version["options"] or None,
+                                         version["answer"])
+            print(f"  #{question_id} corrected -> new #{new_id} (pending)")
+        else:
+            edit_question(engine, question_id, version["question"], version["options"] or None, version["answer"])
     for question_id, english in translated.items():
         set_english_comment(engine, question_id, english)
-    for question_id in {*edited, *translated}:
+    for question_id in {*(set(edited) - set(copies)), *translated}:
         store_review(engine, question_id)  # the review store keeps the corrected question
     write_review_file(engine)
-    print(f"{len(edited)} questions corrected, {len(translated)} English comments stored")
+    print(f"{len(edited) - len(copies)} questions corrected, {len(copies)} saved as new questions to review, "
+          f"{len(translated)} English comments stored")
 
 
 def main() -> int:

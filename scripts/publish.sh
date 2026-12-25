@@ -3,7 +3,7 @@
 # listed in .publicignore. It changes neither the working tree nor `main`, and pushes nothing:
 #
 #   scripts/publish.sh "What this release adds"
-#   git show --stat release         # check what will be published
+#   git --no-pager show --stat release   # check what will be published
 #   git push public release:main
 #
 # Remotes: origin = the private development repository, public = the public one.
@@ -34,5 +34,5 @@ commit=$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "$message")
 git update-ref refs/heads/release "$commit"
 echo "Branch 'release' is ready: $(git log --oneline -1 release)"
 git diff --shortstat "${parent:-$(git hash-object -t tree /dev/null)}" release
-echo "Check it:   git show --stat release"
+echo "Check it:   git --no-pager show --stat --format='%h %ae %s' release"
 echo "Publish it: git push public release:main"

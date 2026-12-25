@@ -92,6 +92,17 @@ def _is_quality(value: str) -> bool:
     return len(_words(value)) <= 3 and bool(QUALITIES & set(_words(value)))
 
 
+# "Which tactic ...", "Which availability tactic ...", "which pattern is suitable ..."
+ASKS_FOR_DESIGN = re.compile(r"\bwhich\s+(?:[a-z-]+\s+){0,2}(?:tactics?|patterns?)\b", re.IGNORECASE)
+
+
+def wrong_kind(question: str, answer: str) -> bool:
+    """The question asks for a tactic or pattern, but the answer only names a quality attribute (#83: "Which
+    tactic is used to manage how the system uses time and resources ...?" answered "Performance")."""
+    words = set(_words(answer)) - {"efficiency"}
+    return bool(ASKS_FOR_DESIGN.search(question)) and bool(words) and words <= QUALITIES
+
+
 def answer_in_question(question: str, correct: str) -> bool:
     """True when every word of the answer already appears in the question, perhaps in another form."""
     words, asked = _content_words(correct), _content_words(question)
@@ -118,6 +129,17 @@ def name_key(value: str) -> tuple[str, ...]:
 
 def topic_words(topic: str) -> frozenset[str]:
     return frozenset(_content_words(topic))
+
+
+SAME_OPTIONS = 4  # of five: Layered #94 and #96 shared four, and the reviewer noted that every Layered question
+#                   had the same options (16 Dec); three shared options were common and drew no comment
+
+
+def same_options(options: list[str], earlier: list[tuple[str, list[str]]]) -> str | None:
+    """The first earlier question of the topic (its label) whose options are nearly the same as these."""
+    mine = {normalize(option) for option in options}
+    return next((label for label, others in earlier
+                 if len(mine & {normalize(option) for option in others}) >= SAME_OPTIONS), None)
 
 
 def _is_similar(first: str, second: str) -> bool:
@@ -215,6 +237,9 @@ def find_problem(
         return f'do not write "{match.group()}"; explain the subject itself instead'
     if isinstance(draft, McqStem) and len(_words(draft.answer)) > MAX_ANSWER_WORDS:
         return f"the answer must be only the concept's short name, at most {MAX_ANSWER_WORDS} words"
+    if isinstance(draft, McqStem) and wrong_kind(draft.question, draft.answer):
+        return ("the question asks for a tactic or pattern, but the answer is a quality attribute; the answer must "
+                "be the kind of concept the question asks for")
     if isinstance(draft, McqStem) and not isinstance(draft, McqDraft) and strict:  # not strict: a warning instead
         echoed = echo_words(draft.question, draft.answer, ignore)
         if echoed:
