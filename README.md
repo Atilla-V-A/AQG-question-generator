@@ -275,11 +275,16 @@ uv run python -m app.sources
 `app.sources` lists every document with its id. A note after a document means that some of its
 parts are not embedded yet. Run `app.embed` again; it continues where it stopped.
 
+**Or add them on the page.** Open "Sources" on http://localhost:8000. Under "Add PDFs", choose
+"Slide decks" or "A book". For a book you can also give the pages and a title. Then drop the PDFs
+on the dashed box or click it to choose them, and click "Add". The page reads, saves and embeds
+each file, shows its progress, and adds it to the tiles when it is ready.
+
 ### Step 9. Generate a first question
 
 On http://localhost:8000, enter a topic that your material covers, for example "availability
-tactics". Choose the source and the question type, then click "Generate questions". A question
-takes one to three minutes on a laptop.
+tactics". Choose the question type, and under "Sources" clear any document you do not want to use.
+Then click "Generate questions". A question takes one to three minutes on a laptop.
 
 From the terminal it works the same way:
 
@@ -348,8 +353,11 @@ uv run python -m app.retrieval "broker pattern" --documents 16 17      # see wha
 ```
 
 - **Ids:** `uv run python -m app.sources` lists them, and `GET /sources` returns them.
-- **Review page:** the Source menu offers book and slides, the book only, all slides, or one
-  slide deck.
+- **Review page:** the Sources panel shows every document as a tile, all chosen at first. Clear a
+  tile to leave that document out. "All", "Book only", "Slides only" and "Clear" change many tiles
+  at once. The line above the tiles says what is chosen ("All except 03.2 Technical Debt"), and the
+  browser remembers the choice for the next visit. New PDFs can be added below the tiles (see step 8).
+  A document cannot be removed from the page; clear its tile to leave it out.
 - **API:** `POST /questions/generate` takes `"source": "book"` or `"slides"`, or
   `"documents": [16, 17]`.
 - **Batch plans:** the same two keys, `source` and `documents`.
@@ -393,8 +401,9 @@ A generate job looks like this:
 | Endpoint | What it does |
 |---|---|
 | `GET /sources` | The loaded documents, with the ids that choose them |
+| `POST /sources` | Adds a PDF (form fields `file`, `kind`, and for a book `pages` and `title`); returns a job |
 | `POST /questions/generate` | Starts a background job and returns its id |
-| `GET /jobs/{id}` | The job's progress (kept in memory until restart) |
+| `GET /jobs/{id}` | The progress of a generation or of an added PDF (kept in memory until restart) |
 | `GET /questions` | Questions with evidence; only `approved` unless `status` is set |
 | `PATCH /questions/{id}` | Approve or reject (a rejection needs a reason), or correct the difficulty |
 

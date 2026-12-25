@@ -1,11 +1,17 @@
 import logging
+import shutil
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 from app.db import get_engine
+from app.embed import embed_pending_chunks
+from app.ingest.load import save_book, save_deck
+from app.ingest.pdf_loader import PdfTextError
+from app.ingest.repository import DuplicateDocumentError
 from app.generation.generator import OffTopicError, generate_questions
 from app.generation.repository import save_question
 from app.generation.schemas import DifficultyChoice, QuestionType
@@ -23,10 +29,12 @@ class GenerateRequest(BaseModel):
 
 
 class Job(BaseModel):
+    """A generation run (questions requested and saved) or an added PDF (the document it became)."""
     id: str
     status: Literal["queued", "running", "done", "failed"] = "queued"
-    requested: int
+    requested: int = 0
     question_ids: list[int] = []
+    document_id: int | None = None
     message: str | None = None
 
 
@@ -44,6 +52,42 @@ def start_job(request: GenerateRequest) -> Job:
 
 def get_job(job_id: str) -> Job | None:
     return _jobs.get(job_id)
+
+
+def start_source_job(path: Path, kind: str, pages: tuple[int | None, int | None] = (None, None),
+                     title: str | None = None) -> Job:
+    """Reads, saves and embeds an uploaded PDF in the same queue as generation (one model job at a time).
+    `path` is in a temporary folder of its own, which is deleted afterwards. `pages` and `title`: a book only."""
+    job = Job(id=uuid4().hex, message=f"Waiting to read {path.name}")
+    _jobs[job.id] = job
+    _worker.submit(_load_source, job, path, kind, pages, title)
+    return job
+
+
+def _load_source(job: Job, path: Path, kind: str, pages: tuple[int | None, int | None], title: str | None) -> None:
+    job.status, job.message = "running", f"Reading {path.name}"
+    try:
+        try:
+            job.document_id, chunks = save_book(path, *pages, title) if kind == "book" else save_deck(path)
+        except (PdfTextError, DuplicateDocumentError, ValueError) as error:
+            job.status, job.message = "failed", str(error)
+            return
+        except Exception:
+            logger.exception("could not read %s", path.name)
+            job.status, job.message = "failed", "could not read the PDF, see the server log"
+            return
+        job.message = f"Saved as document {job.document_id}; embedding {chunks} parts"
+        try:
+            embed_pending_chunks(lambda done, total: setattr(job, "message", f"Embedding: {done} of {total} parts"))
+        except Exception:  # the document is saved; `python -m app.embed` finishes the work later
+            logger.exception("could not embed document %s", job.document_id)
+            job.status = "failed"
+            job.message = (f"Saved as document {job.document_id}, but not embedded (is Ollama running?). "
+                           "Run `python -m app.embed`.")
+            return
+        job.status, job.message = "done", f"Added as document {job.document_id} with {chunks} parts"
+    finally:
+        shutil.rmtree(path.parent, ignore_errors=True)
 
 
 def _run(job: Job, request: GenerateRequest) -> None:

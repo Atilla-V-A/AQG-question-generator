@@ -1,18 +1,14 @@
 import argparse
-import hashlib
 import logging
 import sys
 from pathlib import Path
 
 from pypdf import PdfReader
-from tokenizers import Tokenizer
 
-from app.config import get_settings
 from app.db import get_engine
-from app.ingest.chunker import SectionChunker
-from app.ingest.pdf_loader import BookPdfLoader, PdfTextError
+from app.ingest.load import book_chunks, deck_chunks, file_hash
+from app.ingest.pdf_loader import PdfTextError
 from app.ingest.repository import DuplicateDocumentError, save_document
-from app.ingest.slides_loader import chunk_slides, deck_name, read_slides
 
 logger = logging.getLogger("app.ingest")
 
@@ -55,24 +51,16 @@ def main() -> int:
         parser.error("give one book at a time (several PDFs only with --slides)")
     args.pdf = args.pdf[0]
 
-    settings = get_settings()
     try:
-        loader = BookPdfLoader(args.pdf, *args.pages)
-        sections = loader.load()
-        chunker = SectionChunker(
-            Tokenizer.from_pretrained(settings.tokenizer_name),
-            settings.chunk_max_tokens,
-            settings.chunk_overlap_tokens,
-        )
-        chunks = chunker.split(sections)
-        logger.info("%d sections, %d chunks, %d tokens", len(sections), len(chunks), sum(c.token_count for c in chunks))
+        loader, sections, chunks = book_chunks(args.pdf, *args.pages)
+        logger.info("%d sections, %d chunks, %d tokens", sections, len(chunks), sum(c.token_count for c in chunks))
         if args.dry_run:
             return 0
         document_id = save_document(
             get_engine(),
             title=args.title or loader.title,
             file_name=args.pdf.name,
-            file_hash=hashlib.sha256(args.pdf.read_bytes()).hexdigest(),
+            file_hash=file_hash(args.pdf),
             page_count=loader.page_count,
             chunks=chunks,
         )
@@ -85,12 +73,9 @@ def main() -> int:
 
 def load_slides(paths: list[Path], dry_run: bool) -> int:
     """Each deck becomes one document of kind 'slides'; a deck already stored is skipped."""
-    tokenizer = Tokenizer.from_pretrained(get_settings().tokenizer_name)
     failed = 0
     for path in paths:
-        deck = deck_name(path)
-        slides = read_slides(path)
-        chunks = chunk_slides(slides, deck, tokenizer)
+        deck, slides, chunks = deck_chunks(path)
         logger.info("%s: %d slides with text, %d chunks, %d tokens", deck, len(slides), len(chunks),
                     sum(c.token_count for c in chunks))
         if dry_run:
@@ -98,11 +83,14 @@ def load_slides(paths: list[Path], dry_run: bool) -> int:
                 logger.info("  slides %d-%d  %d tokens  %s", chunk.page_start, chunk.page_end, chunk.token_count,
                             chunk.section_path)
             continue
+        if not chunks:
+            logger.warning("%s: no slide with enough text; the PDF is probably scanned", deck)
+            failed += 1
+            continue
         try:
             document_id = save_document(
-                get_engine(), title=f"Lecture slides: {deck}", file_name=path.name,
-                file_hash=hashlib.sha256(path.read_bytes()).hexdigest(), page_count=len(PdfReader(path).pages),
-                chunks=chunks, kind="slides")
+                get_engine(), title=f"Lecture slides: {deck}", file_name=path.name, file_hash=file_hash(path),
+                page_count=len(PdfReader(path).pages), chunks=chunks, kind="slides")
         except DuplicateDocumentError as error:
             logger.warning("%s: %s", deck, error)
             failed += 1

@@ -15,7 +15,7 @@ SELECT d.Id, d.Kind, d.Title, COUNT(c.Id) AS Chunks,
        SUM(CASE WHEN c.Embedding IS NULL THEN 0 ELSE 1 END) AS Embedded
 FROM dbo.Documents d LEFT JOIN dbo.Chunks c ON c.DocumentId = d.Id
 GROUP BY d.Id, d.Kind, d.Title
-ORDER BY d.Kind, d.Id
+ORDER BY d.Kind, d.Title, d.Id  -- decks by their lecture number ("Lecture slides: 02 ...", "Lecture slides: 03_1 ...")
 """)
 
 

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 
 from sqlalchemy import text
 
@@ -9,7 +10,8 @@ from app.embeddings import embed_passages, to_sql_vector
 logger = logging.getLogger("app.embed")
 
 
-def embed_pending_chunks() -> int:
+def embed_pending_chunks(progress: Callable[[int, int], None] | None = None) -> int:
+    """Embeds every chunk that has no embedding yet; `progress(done, total)` is called after each batch."""
     batch_size = get_settings().embedding_batch_size
     engine = get_engine()
     with engine.connect() as connection:
@@ -29,6 +31,8 @@ def embed_pending_chunks() -> int:
                 [{"id": row.Id, "vector": to_sql_vector(vector)} for row, vector in zip(batch, vectors, strict=True)],
             )
         logger.info("%d/%d", start + len(batch), len(pending))
+        if progress:
+            progress(start + len(batch), len(pending))
     return len(pending)
 
 
