@@ -326,6 +326,27 @@ Manager, enable TCP/IP on port 1433. Choose Mixed Mode authentication, with the 
 restarts when the code changes. `AUTO_MIGRATE=false` in `.env` stops AQG from applying migrations
 on startup.
 
+## Settings
+
+All settings have defaults. To change one, add a line such as `MIN_TOPIC_SIMILARITY=0.35` to
+`.env` and restart AQG.
+
+| Setting | Default | What it changes |
+|---|---|---|
+| `MSSQL_SA_PASSWORD` | none (required) | The SQL Server password, read by Docker and by AQG |
+| `MSSQL_HOST`, `MSSQL_PORT` | `localhost`, `1433` | Where SQL Server runs |
+| `MSSQL_DATABASE` | `Aqg` | The database; AQG creates it if it does not exist |
+| `MSSQL_DRIVER` | `ODBC Driver 18 for SQL Server` | The ODBC driver's name |
+| `AUTO_MIGRATE` | `true` | Whether AQG applies new migrations when it starts |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama runs |
+| `GENERATION_MODEL` | `qwen3:8b` | The model that writes and checks the questions |
+| `EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | The search model. Keep it: the stored chunks were embedded with it, and the column holds 1024 numbers per chunk |
+| `MIN_TOPIC_SIMILARITY` | `0.40` | How close a passage must be to the topic (0 to 1). Lower finds more passages, but less relevant ones |
+| `GENERATION_TEMPERATURE` | `0.4` | How freely the model writes on the first try; each retry adds 0.2, up to 0.9 |
+| `GENERATION_ATTEMPTS` | `3` | Tries per passage. On the last one, problems of style become warnings |
+| `CHUNK_MAX_TOKENS`, `CHUNK_OVERLAP_TOKENS` | `600`, `90` | The size and overlap of book chunks, for books loaded afterwards |
+| `REVIEW_SITE_URL` | none | The review website's address, used by `review_site pull` |
+
 ## Usage
 
 ### Load the sources
@@ -373,7 +394,7 @@ uv run python -m app.generation "containers and virtual machines" --type mcq --d
 
 - **Types:** `mcq`, `true_false`, `open_ended`, `scenario`.
 - **Difficulty:** `very_easy` to `very_hard`, or `mix`, which rotates through all five.
-- **Saving:** `--save` stores the questions as `pending`.
+- **Saving:** `--save` stores the questions as `pending`. Without it, they are only printed.
 
 Long runs take a JSON plan and print each question as it is saved:
 
@@ -398,6 +419,20 @@ A generate job looks like this:
 
 ### Review
 
+**On the page** (http://localhost:8000), the questions are under three tabs: Pending, Approved and
+Rejected. Each card shows:
+- the question and its options, with the correct one marked;
+- the evidence sentences, with their section and page or slide;
+- the warnings of the checks, if any.
+
+Approve it, or choose a reason and reject it. A comment is optional, except with the reason
+"Other". The difficulty can be corrected on the card before deciding; it is saved with the decision.
+"Back to pending" undoes a decision. The
+Rejected tab starts with a count of the reasons. "Print / Save as PDF" prints the cards of the
+open tab.
+
+**Through the API:**
+
 | Endpoint | What it does |
 |---|---|
 | `GET /sources` | The loaded documents, with the ids that choose them |
@@ -418,21 +453,47 @@ uv run python -m app.review_form import <filled-in form> --dry-run
 uv run python -m app.review_form import <filled-in form>
 ```
 
-**A website (`review_site/`).** It is hosted on Vercel, and the decisions are stored in Upstash
-Redis. It has no login, so share its address only with the reviewers. It also has a page that
-lists the approved questions.
+**A website (`review_site/`).** Reviewers open it in a browser and approve or reject each
+question there. The decisions are stored in Upstash Redis until `pull` brings them into the
+database. A second page lists the approved questions. The site has no login, so share its address
+only with the reviewers.
+
+To set it up once, you need a free Vercel account and Node.js (for `npx`):
+1. Run `uv run python -m app.review_site build`. It writes the pending and approved questions to
+   `review_site/lib/`. These files quote the book, so git ignores them, but Vercel still uploads
+   them.
+2. Run `cd review_site && npx vercel deploy --prod`. The first time, it asks you to log in and to
+   create a project. It prints the site's address.
+3. In the Vercel dashboard, open the project's Storage tab and connect an Upstash Redis store (the
+   free plan is enough). This adds `KV_REST_API_URL` and `KV_REST_API_TOKEN` to the project. Until
+   then, the site answers "Storage is not set up". Deploy again (step 2).
+4. Add the address to `.env`, for example `REVIEW_SITE_URL=https://your-site.vercel.app`.
+
+For each review round:
 ```bash
-uv run python -m app.review_site build            # pending and approved questions -> review_site/lib/
-cd review_site && npx vercel deploy --prod
-node review_site/dev.mjs                          # or preview on http://localhost:3000
-uv run python -m app.review_site pull --dry-run   # decisions made on the site
-uv run python -m app.review_site pull             # save them
+uv run python -m app.review_site build            # the questions to review and the approved ones
+cd review_site && npx vercel deploy --prod; cd ..
+# ... the reviewers decide on the site ...
+uv run python -m app.review_site pull --dry-run   # show their decisions
+uv run python -m app.review_site pull             # save them in the database
 ```
-`pull` reads `REVIEW_SITE_URL` from `.env`.
+
+To try the site without Vercel, run `node review_site/dev.mjs` and open http://localhost:3000. It
+keeps the decisions in memory only.
+
+Vercel may refuse a deploy with `deployment_blocked: The commit author doesn't have access to this
+team`. The CLI sends the repository's last commit author, and the Vercel team does not know that
+address. Deploy a copy from outside the repository instead. The copy must include the hidden
+`.vercel` folder, which links it to the project:
+```bash
+rsync -a --exclude dev.mjs --exclude '.env*' review_site/ /tmp/aqg-site/
+(cd /tmp/aqg-site && npx vercel deploy --prod); rm -rf /tmp/aqg-site
+```
 
 **Corrections and translations** are applied from a JSON file:
 ```bash
-uv run python -m app.question_edit corrections.json --dry-run
+uv run python -m app.question_edit corrections.json --dry-run   # show what would change
+uv run python -m app.question_edit corrections.json             # apply it
 # [{"id": 33, "old": "an option", "new": "the corrected option"},
 #  {"id": 35, "field": "question", "old": "words", "new": "other words"},
 #  {"id": 26, "comment_en": "checked English version of the comment"}]
